@@ -1,0 +1,14 @@
+spring:
+  flyway:
+    enabled: false 
+  jpa:
+    show-sql: false
+
+app:
+  outbox:
+    poll-delay-ms: 999999
+
+logging:
+  level:
+    root: WARN
+    it.polito.wa2.group8: DEBUG
