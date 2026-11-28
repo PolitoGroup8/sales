@@ -1,0 +1,15 @@
+spring:
+  flyway:
+    locations: classpath:db/migration
+    enabled: true
+  jpa:
+    show-sql: false
+
+app:
+  outbox:
+    poll-delay-ms: 999999
+
+logging:
+  level:
+    root: WARN
+    it.polito.wa2.group8: DEBUG

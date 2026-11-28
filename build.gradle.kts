@@ -19,29 +19,63 @@ repositories {
     mavenCentral()
 }
 
+// ─── Source sets ──────────────────────────────────────────────────────────────
+sourceSets {
+    create("integrationTest") {
+        kotlin.srcDir("src/integrationTest/kotlin")
+        resources.srcDir("src/integrationTest/resources")
+        compileClasspath += sourceSets["main"].output + sourceSets["test"].output
+        runtimeClasspath += sourceSets["main"].output + sourceSets["test"].output
+    }
+}
+
+val integrationTestImplementation =
+    configurations.getByName("integrationTestImplementation") {
+        extendsFrom(configurations["testImplementation"])
+    }
+val integrationTestRuntimeOnly =
+    configurations.getByName("integrationTestRuntimeOnly") {
+        extendsFrom(configurations["testRuntimeOnly"])
+    }
+
+// Static Mockito agent: avoids JVM self-attach on JDK 21+.
+val mockitoAgent = configurations.create("mockitoAgent")
+
+// ─── Dependencies ─────────────────────────────────────────────────────────────
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.springframework.boot:spring-boot-starter-web")
-    testImplementation("org.springframework.boot:spring-boot-starter-test")
-    testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
 
-    //jackson
+    // jackson
     implementation("tools.jackson.module:jackson-module-kotlin")
 
-    //rabbitMQ
+    // rabbitMQ
     implementation("org.springframework.boot:spring-boot-starter-amqp")
 
-    //postgres
+    // postgres
     runtimeOnly("org.postgresql:postgresql")
 
-    //fly away
+    // flyway
     implementation("org.flywaydb:flyway-core")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.flywaydb:flyway-database-postgresql")
+
+    // ── Unit test ────────────────────────────────────────────────────────────
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.mockito.kotlin:mockito-kotlin:6.4.0")
+    mockitoAgent("org.mockito:mockito-core") { isTransitive = false }
+    testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
     testImplementation(kotlin("test"))
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+
+    // ── Integration test (Testcontainers) ────────────────────────────────────
+    integrationTestImplementation("org.testcontainers:testcontainers:1.21.0")
+    integrationTestImplementation("org.testcontainers:junit-jupiter:1.21.0")
+    integrationTestImplementation("org.testcontainers:postgresql:1.21.0")
+    integrationTestImplementation("org.testcontainers:rabbitmq:1.21.0")
+    integrationTestImplementation("org.springframework.amqp:spring-rabbit-test")
 }
 
 kotlin {
@@ -50,6 +84,35 @@ kotlin {
     }
 }
 
+// ─── Tasks ────────────────────────────────────────────────────────────────────
 tasks.withType<Test> {
+    useJUnitPlatform()
+
+    testLogging {
+        events("failed", "skipped")
+        showStandardStreams = false
+    }
+
+    doFirst {
+        jvmArgs(
+            "-Xshare:off",
+            "-javaagent:${mockitoAgent.asPath}"
+        )
+    }
+}
+
+// Unit tests: ./gradlew test
+tasks.named<Test>("test") {
+    description = "Runs unit tests (no Docker required)."
+    group = "verification"
+}
+
+// Integration tests: ./gradlew integrationTest (requires Docker)
+tasks.register<Test>("integrationTest") {
+    description = "Runs integration tests with Testcontainers (requires Docker)."
+    group = "verification"
+    testClassesDirs = sourceSets["integrationTest"].output.classesDirs
+    classpath = sourceSets["integrationTest"].runtimeClasspath
+    shouldRunAfter("test")
     useJUnitPlatform()
 }
