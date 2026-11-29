@@ -267,7 +267,7 @@ VALUES
             ]
           }
         }'::jsonb,
-        NULL
+        CURRENT_TIMESTAMP
     )
     ON CONFLICT DO NOTHING;
 
