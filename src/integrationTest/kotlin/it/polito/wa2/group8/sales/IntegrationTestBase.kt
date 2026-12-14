@@ -6,8 +6,6 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.containers.RabbitMQContainer
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
 
 /**
  * Base class for all integration tests.
@@ -20,21 +18,23 @@ import org.testcontainers.junit.jupiter.Testcontainers
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("integration-test")
-@Testcontainers
 abstract class IntegrationTestBase {
 
     companion object {
 
-        @Container
         @JvmStatic
         val postgres: PostgreSQLContainer<*> = PostgreSQLContainer("postgres:16-alpine")
             .withDatabaseName("sales_test")
             .withUsername("test")
             .withPassword("test")
 
-        @Container
         @JvmStatic
         val rabbit: RabbitMQContainer = RabbitMQContainer("rabbitmq:3-management-alpine")
+
+        init {
+            postgres.start()
+            rabbit.start()
+        }
 
         @DynamicPropertySource
         @JvmStatic

@@ -4,6 +4,10 @@ spring:
     enabled: true
   jpa:
     show-sql: false
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false
 
 app:
   outbox:
