@@ -5,4 +5,5 @@ import org.springframework.data.jpa.repository.JpaRepository
 import java.util.UUID
 
 interface OrdersRepoI : JpaRepository<OrdersEntity, UUID> {
+    fun findByHoldId(holdId: UUID): OrdersEntity?
 }

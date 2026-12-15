@@ -13,6 +13,9 @@ import java.math.BigDecimal
 import java.time.Clock
 import java.time.OffsetDateTime
 import java.util.UUID
+import it.polito.wa2.group8.sales.domain.HoldDetails
+import it.polito.wa2.group8.sales.domain.HeldSeat
+import it.polito.wa2.group8.sales.domain.HoldStatus
 
 @Service
 class HoldService(
@@ -20,7 +23,8 @@ class HoldService(
     private val seatsRepo: SessionSeatsRepoI,
     private val holdRepo: HoldRepoI,
     private val holdItemRepo: HoldItemRepoI,
-    private val clock: Clock
+    private val clock: Clock,
+    private val ordersRepo: OrdersRepoI,
 ) : HoldServiceI {
 
     @Transactional
@@ -153,6 +157,121 @@ class HoldService(
         }
 
         return amount
+    }
+
+    private fun effectiveStatus(
+        hold: HoldEntity,
+        now: OffsetDateTime
+    ): HoldStatus {
+
+        if (
+            hold.status == HoldStatus.ACTIVE &&
+            !now.isBefore(hold.expiresAt)
+        ) {
+            return HoldStatus.EXPIRED
+        }
+
+        return hold.status
+    }
+
+    @Transactional(readOnly = true)
+    override fun getHold(
+        holdId: UUID,
+        customerId: UUID
+    ): HoldDetails {
+
+        val hold = holdRepo.findByIdAndCustomerId(
+            holdId,
+            customerId
+        ) ?: throw HoldNotFoundException(holdId)
+
+        val status = effectiveStatus(
+            hold,
+            OffsetDateTime.now(clock)
+        )
+
+        val items = holdItemRepo.findAllByHoldId(holdId)
+
+        val seats = items.map { item ->
+            HeldSeat(
+                seatId = item.seat.catalogSeatId,
+                label = item.seat.catalogSeatLabel,
+                sectorId = item.seat.catalogSectorId,
+                sector = item.seat.catalogSectorName,
+                unitPrice = item.unitPrice
+            )
+        }
+
+        val orderId = if (status == HoldStatus.CONVERTED) {
+            checkNotNull(ordersRepo.findByHoldId(holdId)?.id) {
+                "Converted hold has no associated order: $holdId"
+            }
+        } else {
+            null
+        }
+
+        return HoldDetails(
+            holdId = requireNotNull(hold.id),
+            sessionId = hold.salesSession.catalogSessionId,
+            status = status,
+            seats = seats,
+            totalAmount = hold.totalAmount,
+            currency = hold.currency,
+            expiresAt = hold.expiresAt,
+            orderId = orderId
+        )
+    }
+
+    @Transactional
+    override fun releaseHold(
+        holdId: UUID,
+        customerId: UUID
+    ) {
+
+        val hold = holdRepo.findOwnedHoldForUpdate(
+            holdId,
+            customerId
+        ) ?: throw HoldNotFoundException(holdId)
+
+        when (hold.status) {
+
+            HoldStatus.CONVERTED ->
+                throw HoldAlreadyConvertedException(holdId)
+
+            HoldStatus.RELEASED,
+            HoldStatus.EXPIRED -> return
+
+            HoldStatus.ACTIVE -> {
+                val seats =
+                    seatsRepo.findSeatsByHoldIdsForUpdate(
+                        listOf(holdId)
+                    )
+
+                check(seats.isNotEmpty()) {
+                    "Hold has no associated seats: $holdId"
+                }
+
+                check(
+                    seats.all {
+                        it.status == SeatStatus.HELD.name
+                    }
+                ) {
+                    "Hold contains seats that are not HELD: $holdId"
+                }
+
+                val now = OffsetDateTime.now(clock)
+
+                hold.status = if (now.isBefore(hold.expiresAt)) {
+                    HoldStatus.RELEASED
+                } else {
+                    HoldStatus.EXPIRED
+                }
+
+                seats.forEach { seat ->
+                    seat.status = SeatStatus.FREE.name
+                }
+            }
+        }
     }
 
 }

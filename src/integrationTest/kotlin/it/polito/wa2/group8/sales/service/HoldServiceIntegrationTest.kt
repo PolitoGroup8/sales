@@ -6,6 +6,14 @@ import it.polito.wa2.group8.sales.exceptions.SeatsUnavailableException
 import it.polito.wa2.group8.sales.repositories.HoldItemRepoI
 import it.polito.wa2.group8.sales.repositories.HoldRepoI
 import it.polito.wa2.group8.sales.services.HoldServiceI
+import it.polito.wa2.group8.sales.exceptions.HoldNotFoundException
+import it.polito.wa2.group8.sales.exceptions.HoldAlreadyConvertedException
+import it.polito.wa2.group8.sales.services.impl.HoldExpirationService
+import org.junit.jupiter.api.Assertions.assertNull
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
+import java.util.concurrent.CompletableFuture
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -40,6 +48,12 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
 
     @Autowired
     lateinit var jdbc: JdbcTemplate
+
+    @Autowired
+    lateinit var expirationService: HoldExpirationService
+
+    @Autowired
+    lateinit var transactionManager: PlatformTransactionManager
 
     private val sessionId = UUID.randomUUID()
     private val catalogSessionId = UUID.randomUUID()
@@ -110,6 +124,11 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
 
     @AfterEach
     fun cleanUp() {
+        jdbc.update(
+            "DELETE FROM orders WHERE sales_session_id = ?",
+            sessionId
+        )
+
         jdbc.update(
             """
         DELETE FROM hold_items
@@ -263,6 +282,65 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
         assertEquals(0L, countHolds())
         assertEquals(0L, countHoldItems())
         assertEquals("FREE", seatStatus(catalogSeatId))
+    }
+
+    private fun createTestHold(
+        customerId: UUID,
+        seats: List<UUID> = listOf(catalogSeatId)
+    ): UUID =
+        holdService.createHold(
+            catalogSessionId,
+            customerId,
+            seats
+        )
+
+    private fun expireTestHold(holdId: UUID) {
+        jdbc.update(
+            """
+        UPDATE holds
+        SET created_at = NOW() - INTERVAL '15 minutes',
+            expires_at = NOW() - INTERVAL '5 minutes'
+        WHERE id = ?
+        """.trimIndent(),
+            holdId
+        )
+    }
+
+    private fun persistedHoldStatus(holdId: UUID): String =
+        jdbc.queryForObject(
+            "SELECT status FROM holds WHERE id = ?",
+            String::class.java,
+            holdId
+        )!!
+
+    private fun waitUntilBlocked(
+        blockedPid: Int,
+        blockingPid: Int
+    ) {
+        val deadline = System.nanoTime() +
+                TimeUnit.SECONDS.toNanos(5)
+
+        while (System.nanoTime() < deadline) {
+
+            val blocked = jdbc.queryForObject(
+                """
+            SELECT ? = ANY(pg_blocking_pids(?))
+            """.trimIndent(),
+                Boolean::class.java,
+                blockingPid,
+                blockedPid
+            )
+
+            if (blocked == true) {
+                return
+            }
+
+            Thread.sleep(25)
+        }
+
+        throw AssertionError(
+            "Second transaction did not wait for the first lock"
+        )
     }
 
     @Test
@@ -679,5 +757,343 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
         verifyNoHoldCreated()
 
         assertEquals("SOLD", seatStatus(soldSeat))
+    }
+
+    @Test
+    fun `get hold returns original reservation details`() {
+
+        val customerId = UUID.randomUUID()
+        val holdId = createTestHold(customerId)
+
+        jdbc.update(
+            """
+        UPDATE session_seats
+        SET catalog_price = '80.00'
+        WHERE sales_session_id = ?
+          AND catalog_seat_id = ?
+        """.trimIndent(),
+            sessionId,
+            catalogSeatId
+        )
+
+        val details = holdService.getHold(
+            holdId,
+            customerId
+        )
+
+        assertEquals(holdId, details.holdId)
+        assertEquals(catalogSessionId, details.sessionId)
+        assertEquals(HoldStatus.ACTIVE, details.status)
+        assertEquals("50.00", details.totalAmount)
+        assertEquals("EUR", details.currency)
+        assertEquals(1, details.seats.size)
+        assertNull(details.orderId)
+
+        val seat = details.seats.single()
+
+        assertEquals(catalogSeatId, seat.seatId)
+        assertEquals("A1", seat.label)
+        assertEquals("Platea", seat.sector)
+        assertEquals("50.00", seat.unitPrice)
+    }
+
+    @Test
+    fun `get hold reports expiration before scheduler runs`() {
+
+        val customerId = UUID.randomUUID()
+        val holdId = createTestHold(customerId)
+
+        expireTestHold(holdId)
+
+        val details = holdService.getHold(
+            holdId,
+            customerId
+        )
+
+        assertEquals(HoldStatus.EXPIRED, details.status)
+
+        assertEquals(
+            "ACTIVE",
+            persistedHoldStatus(holdId)
+        )
+
+        assertEquals("HELD", seatStatus(catalogSeatId))
+    }
+
+    @Test
+    fun `customer cannot read or release another customers hold`() {
+
+        val anna = UUID.randomUUID()
+        val luca = UUID.randomUUID()
+
+        val holdId = createTestHold(anna)
+
+        assertThrows(HoldNotFoundException::class.java) {
+            holdService.getHold(holdId, luca)
+        }
+
+        assertThrows(HoldNotFoundException::class.java) {
+            holdService.releaseHold(holdId, luca)
+        }
+
+        assertEquals("ACTIVE", persistedHoldStatus(holdId))
+        assertEquals("HELD", seatStatus(catalogSeatId))
+
+        verifyHold(holdId, anna)
+    }
+
+    @Test
+    fun `unknown hold cannot be read or released`() {
+
+        val holdId = UUID.randomUUID()
+        val customerId = UUID.randomUUID()
+
+        assertThrows(HoldNotFoundException::class.java) {
+            holdService.getHold(holdId, customerId)
+        }
+
+        assertThrows(HoldNotFoundException::class.java) {
+            holdService.releaseHold(holdId, customerId)
+        }
+
+        verifyNoHoldCreated()
+    }
+
+    @Test
+    fun `releasing a hold twice releases all seats only once`() {
+
+        val customerId = UUID.randomUUID()
+
+        val a1 = catalogSeatId
+        val a2 = insertSeat("A2")
+        val a3 = insertSeat("A3")
+
+        val seats = listOf(a1, a2, a3)
+
+        val holdId = createTestHold(customerId, seats)
+
+        holdService.releaseHold(holdId, customerId)
+
+        assertEquals("RELEASED", persistedHoldStatus(holdId))
+
+        seats.forEach {
+            assertEquals("FREE", seatStatus(it))
+        }
+
+        holdService.releaseHold(holdId, customerId)
+
+        assertEquals("RELEASED", persistedHoldStatus(holdId))
+
+        seats.forEach {
+            assertEquals("FREE", seatStatus(it))
+        }
+
+        assertEquals(1L, countHolds())
+        assertEquals(3L, countHoldItems())
+    }
+
+    @Test
+    fun `releasing an old hold cannot free a newly reserved seat`() {
+
+        val anna = UUID.randomUUID()
+        val luca = UUID.randomUUID()
+
+        val firstHold = createTestHold(anna)
+
+        holdService.releaseHold(firstHold, anna)
+
+        assertEquals("FREE", seatStatus(catalogSeatId))
+
+        val secondHold = createTestHold(luca)
+
+        assertEquals("HELD", seatStatus(catalogSeatId))
+
+        holdService.releaseHold(firstHold, anna)
+
+        assertEquals(
+            "RELEASED",
+            persistedHoldStatus(firstHold)
+        )
+
+        assertEquals(
+            "ACTIVE",
+            persistedHoldStatus(secondHold)
+        )
+
+        assertEquals("HELD", seatStatus(catalogSeatId))
+
+        val details = holdService.getHold(secondHold, luca)
+
+        assertEquals(secondHold, details.holdId)
+        assertEquals(HoldStatus.ACTIVE, details.status)
+
+        assertThrows(HoldNotFoundException::class.java) {
+            holdService.releaseHold(secondHold, anna)
+        }
+
+        assertThrows(HoldNotFoundException::class.java) {
+            holdService.getHold(secondHold, anna)
+        }
+
+        assertEquals("HELD", seatStatus(catalogSeatId))
+        assertEquals(2L, countHolds())
+    }
+
+    @Test
+    fun `converted hold exposes order and cannot be released`() {
+
+        val customerId = UUID.randomUUID()
+        val orderId = UUID.randomUUID()
+        val holdId = createTestHold(customerId)
+
+        jdbc.update(
+            """
+        INSERT INTO orders (
+            id,
+            sales_session_id,
+            customer_id,
+            hold_id,
+            total_amount,
+            currency,
+            status,
+            expires_at
+        ) VALUES (
+            ?, ?, ?, ?,
+            '50.00',
+            'EUR',
+            'PENDING_PAYMENT',
+            NOW() + INTERVAL '15 minutes'
+        )
+        """.trimIndent(),
+            orderId,
+            sessionId,
+            customerId,
+            holdId
+        )
+
+        jdbc.update(
+            """
+        UPDATE holds
+        SET status = 'CONVERTED'
+        WHERE id = ?
+        """.trimIndent(),
+            holdId
+        )
+
+        val details = holdService.getHold(
+            holdId,
+            customerId
+        )
+
+        assertEquals(HoldStatus.CONVERTED, details.status)
+        assertEquals(orderId, details.orderId)
+
+        assertThrows(HoldAlreadyConvertedException::class.java) {
+            holdService.releaseHold(holdId, customerId)
+        }
+
+        assertEquals("CONVERTED", persistedHoldStatus(holdId))
+        assertEquals("HELD", seatStatus(catalogSeatId))
+    }
+
+    @Test
+    fun `concurrent releases wait for the same hold lock`() {
+
+        val customerId = UUID.randomUUID()
+        val holdId = createTestHold(customerId)
+
+        val transaction = TransactionTemplate(transactionManager)
+        val executor = Executors.newSingleThreadExecutor()
+
+        val secondPid = CompletableFuture<Int>()
+
+        try {
+
+            val secondRequest = transaction.execute {
+
+                val firstPid = jdbc.queryForObject(
+                    "SELECT pg_backend_pid()",
+                    Int::class.javaObjectType
+                )!!
+
+                holdService.releaseHold(holdId, customerId)
+
+                val future = executor.submit {
+
+                    transaction.executeWithoutResult {
+
+                        jdbc.execute(
+                            "SET LOCAL lock_timeout = '10s'"
+                        )
+
+                        val pid = jdbc.queryForObject(
+                            "SELECT pg_backend_pid()",
+                            Int::class.javaObjectType
+                        )!!
+
+                        secondPid.complete(pid)
+
+                        holdService.releaseHold(
+                            holdId,
+                            customerId
+                        )
+                    }
+                }
+
+                waitUntilBlocked(
+                    secondPid.get(5, TimeUnit.SECONDS),
+                    firstPid
+                )
+
+                future
+            }!!
+
+            secondRequest.get(15, TimeUnit.SECONDS)
+
+            assertEquals("RELEASED", persistedHoldStatus(holdId))
+            assertEquals("FREE", seatStatus(catalogSeatId))
+            assertEquals(1L, countHolds())
+
+        } finally {
+            executor.shutdownNow()
+            check(executor.awaitTermination(15, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun `expiration skips a hold being manually released`() {
+
+        val customerId = UUID.randomUUID()
+        val holdId = createTestHold(customerId)
+
+        expireTestHold(holdId)
+
+        val transaction = TransactionTemplate(
+            transactionManager
+        ).apply {
+            propagationBehavior =
+                TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        }
+
+        transaction.executeWithoutResult {
+
+            holdService.releaseHold(holdId, customerId)
+
+            val processed = transaction.execute {
+
+                jdbc.execute(
+                    "SET LOCAL lock_timeout = '2s'"
+                )
+
+                expirationService.expireBatch()
+            }
+
+            assertEquals(0, processed)
+        }
+
+        assertEquals("EXPIRED", persistedHoldStatus(holdId))
+        assertEquals("FREE", seatStatus(catalogSeatId))
+
+        assertEquals(0, expirationService.expireBatch())
     }
 }

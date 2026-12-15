@@ -32,3 +32,15 @@ class MaxSeatsExceededException(
 ) : RuntimeException(
     "Requested $requested seats, maximum allowed is $maximum"
 )
+
+class HoldNotFoundException(
+    val holdId: UUID
+) : RuntimeException(
+    "Hold not found: $holdId"
+)
+
+class HoldAlreadyConvertedException(
+    val holdId: UUID
+) : RuntimeException(
+    "Hold already converted into an order: $holdId"
+)
