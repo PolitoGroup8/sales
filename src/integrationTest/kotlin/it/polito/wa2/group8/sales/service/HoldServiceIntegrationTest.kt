@@ -9,6 +9,10 @@ import it.polito.wa2.group8.sales.services.HoldServiceI
 import it.polito.wa2.group8.sales.exceptions.HoldNotFoundException
 import it.polito.wa2.group8.sales.exceptions.HoldAlreadyConvertedException
 import it.polito.wa2.group8.sales.services.impl.HoldExpirationService
+import it.polito.wa2.group8.sales.services.OrderCreationServiceI
+import it.polito.wa2.group8.sales.domain.OrderCreationRequest
+import it.polito.wa2.group8.sales.domain.CustomerContact
+import it.polito.wa2.group8.sales.domain.OrderStatus
 import org.junit.jupiter.api.Assertions.assertNull
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -54,6 +58,9 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
 
     @Autowired
     lateinit var transactionManager: PlatformTransactionManager
+
+    @Autowired
+    lateinit var orderCreationService: OrderCreationServiceI
 
     private val sessionId = UUID.randomUUID()
     private val catalogSessionId = UUID.randomUUID()
@@ -124,6 +131,28 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
 
     @AfterEach
     fun cleanUp() {
+        jdbc.update(
+            """
+                    DELETE FROM order_idempotency_keys
+                    WHERE order_id IN (
+                    SELECT id FROM orders
+                   WHERE sales_session_id = ?
+                )
+                """.trimIndent(),
+            sessionId
+        )
+
+        jdbc.update(
+            """
+                DELETE FROM order_items
+                WHERE sales_order_id IN (
+                SELECT id FROM orders
+                WHERE sales_session_id = ?
+                )
+                """.trimIndent(),
+            sessionId
+        )
+
         jdbc.update(
             "DELETE FROM orders WHERE sales_session_id = ?",
             sessionId
@@ -943,41 +972,18 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
     fun `converted hold exposes order and cannot be released`() {
 
         val customerId = UUID.randomUUID()
-        val orderId = UUID.randomUUID()
         val holdId = createTestHold(customerId)
 
-        jdbc.update(
-            """
-        INSERT INTO orders (
-            id,
-            sales_session_id,
-            customer_id,
-            hold_id,
-            total_amount,
-            currency,
-            status,
-            expires_at
-        ) VALUES (
-            ?, ?, ?, ?,
-            '50.00',
-            'EUR',
-            'PENDING_PAYMENT',
-            NOW() + INTERVAL '15 minutes'
-        )
-        """.trimIndent(),
-            orderId,
-            sessionId,
-            customerId,
-            holdId
-        )
-
-        jdbc.update(
-            """
-        UPDATE holds
-        SET status = 'CONVERTED'
-        WHERE id = ?
-        """.trimIndent(),
-            holdId
+        val result = orderCreationService.createOrder(
+            customerId = customerId,
+            idempotencyKey = UUID.randomUUID().toString(),
+            request = OrderCreationRequest(
+                holdId = holdId,
+                customerContact = CustomerContact(
+                    email = "anna@example.com",
+                    name = "Anna Rossi"
+                )
+            )
         )
 
         val details = holdService.getHold(
@@ -986,7 +992,24 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
         )
 
         assertEquals(HoldStatus.CONVERTED, details.status)
-        assertEquals(orderId, details.orderId)
+        assertEquals(result.orderId, details.orderId)
+
+        assertEquals(
+            OrderStatus.PENDING_PAYMENT,
+            result.status
+        )
+
+        assertEquals("50.00", result.total.amount)
+        assertEquals("EUR", result.total.currency)
+        assertEquals(1, result.lines.size)
+        assertEquals(catalogSeatId, result.lines.single().seatId)
+
+        assertEquals(
+            details.expiresAt,
+            result.paymentStartDeadline
+        )
+
+        assertNull(result.payment)
 
         assertThrows(HoldAlreadyConvertedException::class.java) {
             holdService.releaseHold(holdId, customerId)

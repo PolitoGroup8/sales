@@ -23,3 +23,31 @@ class OrderDataAnomalyException(
     val orderId: UUID,
     reason: String
 ) : RuntimeException("Data anomaly for orderId=$orderId: $reason")
+
+class HoldExpiredException(
+    val holdId: UUID
+) : RuntimeException(
+    "Hold expired: $holdId"
+)
+
+class HoldReleasedException(
+    val holdId: UUID
+) : RuntimeException(
+    "Hold already released: $holdId"
+)
+
+class IdempotencyKeyReuseException :
+    RuntimeException(
+        "Idempotency key already used with different data"
+    )
+
+class OrderCreationInProgressException :
+    RuntimeException(
+        "Order creation already in progress"
+    )
+
+class InvalidOrderRequestException(
+    reason: String
+) : RuntimeException(
+    "Invalid order request: $reason"
+)
