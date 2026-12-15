@@ -24,3 +24,6 @@ spring:
 app:
   holds:
     expiration-cron: "*/5 * * * * *"
+
+  idempotency:
+    cleanup-cron: "0 * * * * *"

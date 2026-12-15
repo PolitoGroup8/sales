@@ -6,6 +6,7 @@ import it.polito.wa2.group8.sales.exceptions.*
 import it.polito.wa2.group8.sales.services.HoldServiceI
 import it.polito.wa2.group8.sales.services.OrderCreationServiceI
 import it.polito.wa2.group8.sales.services.impl.HoldExpirationService
+import it.polito.wa2.group8.sales.services.impl.OrderIdempotencyCleanupService
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -39,6 +40,9 @@ class OrderCreationServiceIntegrationTest : IntegrationTestBase() {
 
     @Autowired
     lateinit var expirationService: HoldExpirationService
+
+    @Autowired
+    lateinit var cleanupService: OrderIdempotencyCleanupService
 
     @Autowired
     lateinit var jdbc: JdbcTemplate
@@ -836,5 +840,198 @@ class OrderCreationServiceIntegrationTest : IntegrationTestBase() {
 
         assertEquals("ACTIVE", persistedHoldStatus(holdId))
         assertEquals("HELD", seatStatus(catalogSeatId))
+    }
+
+    @Test
+    fun `cleanup deletes a key exactly at expiration`() {
+
+        val holdId = createHold()
+        val order = createOrder(holdId)
+
+        val expiration = start.plus(24, ChronoUnit.HOURS)
+
+        currentTime = expiration.minusNanos(1_000)
+
+        assertEquals(0, cleanupService.deleteExpiredBatch())
+
+        verifyDatabase(1, 1, 1)
+
+        val retry = createOrder(holdId)
+
+        assertEquals(order.orderId, retry.orderId)
+
+        currentTime = expiration
+
+        assertEquals(1, cleanupService.deleteExpiredBatch())
+
+        verifyDatabase(1, 1, 0)
+
+        assertEquals(0, cleanupService.deleteExpiredBatch())
+
+        verifyDatabase(1, 1, 0)
+    }
+
+    @Test
+    fun `cleanup deletes at most five hundred oldest keys`() {
+
+        createOrder(createHold())
+
+        val inserted = jdbc.update(
+            """
+        INSERT INTO order_idempotency_keys (
+            customer_id,
+            idempotency_key,
+            request_hash,
+            order_id,
+            response_body,
+            created_at,
+            expires_at
+        )
+        SELECT
+            customer_id,
+            'batch-key-' || i,
+            request_hash,
+            order_id,
+            response_body,
+            created_at + i * INTERVAL '1 second',
+            expires_at + i * INTERVAL '1 second'
+        FROM order_idempotency_keys
+        CROSS JOIN generate_series(1, 500) AS series(i)
+        WHERE customer_id = ?
+          AND idempotency_key = ?
+        """.trimIndent(),
+            customerId,
+            key
+        )
+
+        assertEquals(500, inserted)
+
+        verifyDatabase(1, 1, 501)
+
+        currentTime = start.plus(25, ChronoUnit.HOURS)
+
+        assertEquals(500, cleanupService.deleteExpiredBatch())
+
+        verifyDatabase(1, 1, 1)
+
+        val remainingKey = jdbc.queryForObject(
+            """
+        SELECT idempotency_key
+        FROM order_idempotency_keys
+        WHERE customer_id = ?
+        """.trimIndent(),
+            String::class.java,
+            customerId
+        )
+
+        assertEquals("batch-key-500", remainingKey)
+
+        assertEquals(1, cleanupService.deleteExpiredBatch())
+
+        verifyDatabase(1, 1, 0)
+
+        assertEquals(0, cleanupService.deleteExpiredBatch())
+    }
+
+    @Test
+    fun `rollback restores deleted idempotency keys`() {
+
+        createOrder(createHold())
+
+        currentTime = start.plus(24, ChronoUnit.HOURS)
+
+        verifyDatabase(1, 1, 1)
+
+        transaction.executeWithoutResult { status ->
+
+            assertEquals(
+                1,
+                cleanupService.deleteExpiredBatch()
+            )
+
+            verifyDatabase(1, 1, 0)
+
+            status.setRollbackOnly()
+        }
+
+        verifyDatabase(1, 1, 1)
+
+        assertEquals(
+            1,
+            cleanupService.deleteExpiredBatch()
+        )
+
+        verifyDatabase(1, 1, 0)
+    }
+
+    @Test
+    fun `cleanup skips a key being renewed concurrently`() {
+
+        currentTime = start.minus(12, ChronoUnit.HOURS)
+
+        val original = createOrder(createHold())
+
+        val secondSeat = insertSeat("A2")
+
+        val secondHold = createHold(
+            listOf(secondSeat)
+        )
+
+        createOrder(
+            holdId = secondHold,
+            idempotencyKey = UUID.randomUUID().toString()
+        )
+
+        verifyDatabase(2, 2, 2)
+
+        currentTime = start.plus(12, ChronoUnit.HOURS)
+
+        val thirdSeat = insertSeat("A3")
+
+        val newHold = createHold(
+            listOf(thirdSeat)
+        )
+
+        val renewed = transaction.execute {
+
+            val result = createOrder(newHold)
+
+            entityManager.flush()
+
+            assertNotEquals(
+                original.orderId,
+                result.orderId
+            )
+
+            transaction.executeWithoutResult {
+
+                jdbc.execute(
+                    "SET LOCAL lock_timeout = '2s'"
+                )
+
+                assertEquals(
+                    1,
+                    cleanupService.deleteExpiredBatch()
+                )
+            }
+
+            result
+        }!!
+
+        verifyDatabase(3, 3, 1)
+
+        assertEquals(
+            0,
+            cleanupService.deleteExpiredBatch()
+        )
+
+        val retry = createOrder(newHold)
+
+        assertEquals(
+            renewed.orderId,
+            retry.orderId
+        )
+
+        verifyDatabase(3, 3, 1)
     }
 }

@@ -16,6 +16,9 @@ app:
   holds:
     expiration-cron: "-"
 
+  idempotency:
+    cleanup-cron: "-"
+
 logging:
   level:
     root: WARN

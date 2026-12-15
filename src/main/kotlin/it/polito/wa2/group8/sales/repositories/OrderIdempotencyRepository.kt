@@ -145,4 +145,31 @@ class OrderIdempotencyRepository(
         }
     }
 
+    fun deleteExpiredBatch(
+        now: OffsetDateTime,
+        batchSize: Int
+    ): Int {
+
+        require(batchSize > 0)
+
+        return jdbc.update(
+            """
+        WITH expired AS (
+            SELECT customer_id, idempotency_key
+            FROM order_idempotency_keys
+            WHERE expires_at <= ?
+            ORDER BY expires_at, customer_id, idempotency_key
+            LIMIT ?
+            FOR UPDATE SKIP LOCKED
+        )
+        DELETE FROM order_idempotency_keys AS k
+        USING expired AS e
+        WHERE k.customer_id = e.customer_id
+          AND k.idempotency_key = e.idempotency_key
+        """.trimIndent(),
+            now,
+            batchSize
+        )
+    }
+
 }
