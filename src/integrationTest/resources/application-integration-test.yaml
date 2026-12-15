@@ -13,6 +13,9 @@ app:
   outbox:
     poll-delay-ms: 999999
 
+  holds:
+    expiration-cron: "-"
+
 logging:
   level:
     root: WARN

@@ -22,4 +22,20 @@ interface SessionSeatsRepoI : JpaRepository<SessionSeatEntity, UUID>{
         @Param("sessionId") sessionId: UUID,
         @Param("seatIds") seatIds: Collection<UUID>
     ): List<SessionSeatEntity>
+
+    @Query(
+        nativeQuery = true,
+        value = """
+        SELECT s.*
+        FROM session_seats s
+        JOIN hold_items i
+            ON i.sales_seat_id = s.id
+        WHERE i.hold_id IN (:holdIds)
+        ORDER BY s.id
+        FOR UPDATE OF s
+    """
+    )
+    fun findSeatsByHoldIdsForUpdate(
+        @Param("holdIds") holdIds: Collection<UUID>
+    ): List<SessionSeatEntity>
 }

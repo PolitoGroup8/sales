@@ -20,3 +20,7 @@ spring:
           initial-interval: 2s
           multiplier: 2.0
           max-retries: 3
+
+app:
+  holds:
+    expiration-cron: "*/5 * * * * *"
