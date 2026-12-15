@@ -58,4 +58,18 @@ class OrdersEntity(
         foreignKey = ForeignKey(name = "fk_orders_hold")
     )
     var hold: HoldEntity? = null,
+
+    @Column(
+        name = "customer_email",
+        length = 254,
+        updatable = false
+    )
+    var customerEmail: String? = null,
+
+    @Column(
+        name = "customer_name",
+        length = 200,
+        updatable = false
+    )
+    var customerName: String? = null,
 ): BaseEntity()
