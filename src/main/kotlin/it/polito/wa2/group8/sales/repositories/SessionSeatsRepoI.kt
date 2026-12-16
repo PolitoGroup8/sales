@@ -38,4 +38,19 @@ interface SessionSeatsRepoI : JpaRepository<SessionSeatEntity, UUID>{
     fun findSeatsByHoldIdsForUpdate(
         @Param("holdIds") holdIds: Collection<UUID>
     ): List<SessionSeatEntity>
+
+    @Query(
+        """
+    SELECT s
+    FROM SessionSeatEntity s
+    JOIN FETCH s.salesSession
+    WHERE s.salesSession.catalogSessionId = :sessionId
+    ORDER BY s.catalogSectorName,
+             s.catalogSeatLabel,
+             s.catalogSeatId
+    """
+    )
+    fun findAvailabilityByCatalogSessionId(
+        @Param("sessionId") sessionId: UUID
+    ): List<SessionSeatEntity>
 }

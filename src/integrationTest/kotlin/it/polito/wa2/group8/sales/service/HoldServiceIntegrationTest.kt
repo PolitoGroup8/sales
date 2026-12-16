@@ -13,6 +13,9 @@ import it.polito.wa2.group8.sales.services.OrderCreationServiceI
 import it.polito.wa2.group8.sales.domain.OrderCreationRequest
 import it.polito.wa2.group8.sales.domain.CustomerContact
 import it.polito.wa2.group8.sales.domain.OrderStatus
+import it.polito.wa2.group8.sales.domain.SeatStatus
+import it.polito.wa2.group8.sales.domain.OrderPrice
+import it.polito.wa2.group8.sales.services.impl.SeatAvailabilityService
 import org.junit.jupiter.api.Assertions.assertNull
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -61,6 +64,9 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
 
     @Autowired
     lateinit var orderCreationService: OrderCreationServiceI
+
+    @Autowired
+    lateinit var availabilityService: SeatAvailabilityService
 
     private val sessionId = UUID.randomUUID()
     private val catalogSessionId = UUID.randomUUID()
@@ -370,6 +376,27 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
         throw AssertionError(
             "Second transaction did not wait for the first lock"
         )
+    }
+
+    private fun inNewTransaction(
+        action: () -> Unit
+    ) {
+
+        val transaction = TransactionTemplate(
+            transactionManager
+        ).apply {
+            propagationBehavior =
+                TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        }
+
+        transaction.executeWithoutResult {
+
+            jdbc.execute(
+                "SET LOCAL lock_timeout = '2s'"
+            )
+
+            action()
+        }
     }
 
     @Test
@@ -1118,5 +1145,206 @@ class HoldServiceIntegrationTest : IntegrationTestBase() {
         assertEquals("FREE", seatStatus(catalogSeatId))
 
         assertEquals(0, expirationService.expireBatch())
+    }
+
+    @Test
+    fun `availability returns all seats with correct details`() {
+
+        val soldSeat = insertSeat("A3")
+        val heldSeat = insertSeat("A2")
+
+        createTestHold(
+            UUID.randomUUID(),
+            listOf(heldSeat)
+        )
+
+        jdbc.update(
+            """
+        UPDATE session_seats
+        SET status = 'SOLD'
+        WHERE sales_session_id = ?
+          AND catalog_seat_id = ?
+        """.trimIndent(),
+            sessionId,
+            soldSeat
+        )
+
+        val result = availabilityService.getAvailability(
+            catalogSessionId
+        )
+
+        assertEquals(catalogSessionId, result.sessionId)
+        assertEquals(4, result.maxSeatsPerOrder)
+        assertEquals(3, result.seats.size)
+
+        assertEquals(
+            listOf("A1", "A2", "A3"),
+            result.seats.map { it.label }
+        )
+
+        assertEquals(
+            listOf(catalogSeatId, heldSeat, soldSeat),
+            result.seats.map { it.seatId }
+        )
+
+        assertEquals(
+            listOf(
+                SeatStatus.FREE,
+                SeatStatus.HELD,
+                SeatStatus.SOLD
+            ),
+            result.seats.map { it.status }
+        )
+
+        result.seats.forEach { seat ->
+
+            assertEquals("Platea", seat.sector)
+
+            assertEquals(
+                OrderPrice("50.00", "EUR"),
+                seat.price
+            )
+        }
+    }
+
+    @Test
+    fun `availability remains visible after sales close`() {
+
+        jdbc.update(
+            """
+        UPDATE sales_sessions
+        SET catalog_sales_start_at =
+                NOW() - INTERVAL '2 days',
+            catalog_sales_end_at =
+                NOW() - INTERVAL '1 day'
+        WHERE id = ?
+        """.trimIndent(),
+            sessionId
+        )
+
+        val result = availabilityService.getAvailability(
+            catalogSessionId
+        )
+
+        assertEquals(1, result.seats.size)
+
+        assertEquals(
+            SeatStatus.FREE,
+            result.seats.single().status
+        )
+
+        assertEquals(
+            Duration.ofDays(1),
+            Duration.between(
+                result.salesOpensAt,
+                result.salesClosesAt
+            )
+        )
+
+        assertThrows(SalesNotOpenException::class.java) {
+            createTestHold(UUID.randomUUID())
+        }
+    }
+
+    @Test
+    fun `availability rejects internal sales session id`() {
+
+        val exception = assertThrows(
+            SessionNotFoundException::class.java
+        ) {
+            availabilityService.getAvailability(sessionId)
+        }
+
+        assertEquals(sessionId, exception.sessionId)
+    }
+
+    @Test
+    fun `availability rejects session without seats`() {
+
+        jdbc.update(
+            """
+        DELETE FROM session_seats
+        WHERE sales_session_id = ?
+        """.trimIndent(),
+            sessionId
+        )
+
+        val exception = assertThrows(
+            SessionNotFoundException::class.java
+        ) {
+            availabilityService.getAvailability(
+                catalogSessionId
+            )
+        }
+
+        assertEquals(
+            catalogSessionId,
+            exception.sessionId
+        )
+    }
+
+    @Test
+    fun `availability reads committed state during hold creation`() {
+
+        inNewTransaction {
+
+            createTestHold(UUID.randomUUID())
+
+            holdRepo.flush()
+
+            assertEquals(
+                "HELD",
+                seatStatus(catalogSeatId)
+            )
+
+            inNewTransaction {
+
+                val result = availabilityService
+                    .getAvailability(catalogSessionId)
+
+                assertEquals(
+                    SeatStatus.FREE,
+                    result.seats.single().status
+                )
+            }
+        }
+
+        val result = availabilityService
+            .getAvailability(catalogSessionId)
+
+        assertEquals(
+            SeatStatus.HELD,
+            result.seats.single().status
+        )
+    }
+
+    @Test
+    fun `availability does not block concurrent hold creation`() {
+
+        inNewTransaction {
+
+            val result = availabilityService
+                .getAvailability(catalogSessionId)
+
+            assertEquals(
+                SeatStatus.FREE,
+                result.seats.single().status
+            )
+
+            inNewTransaction {
+
+                createTestHold(UUID.randomUUID())
+
+                holdRepo.flush()
+            }
+        }
+
+        val result = availabilityService
+            .getAvailability(catalogSessionId)
+
+        assertEquals(
+            SeatStatus.HELD,
+            result.seats.single().status
+        )
     }
 }
