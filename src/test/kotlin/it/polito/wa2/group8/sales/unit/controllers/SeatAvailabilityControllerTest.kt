@@ -8,6 +8,7 @@ import it.polito.wa2.group8.sales.unit.TestFixtures.CATALOG_SESSION_ID
 import it.polito.wa2.group8.sales.unit.TestFixtures.CATALOG_SEAT_ID
 import it.polito.wa2.group8.sales.unit.TestFixtures.CUSTOMER_ID
 import it.polito.wa2.group8.sales.unit.TestFixtures.SECTOR_ID
+import it.polito.wa2.group8.sales.controllers.SalesExceptionHandler
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.NullSource
@@ -34,6 +35,7 @@ class SeatAvailabilityControllerTest {
         .standaloneSetup(
             SeatAvailabilityController(service)
         )
+        .setControllerAdvice(SalesExceptionHandler())
         .build()
 
     private val endpoint =

@@ -274,4 +274,20 @@ class HoldService(
         }
     }
 
+    @Transactional
+    override fun createHoldWithDetails(
+        sessionId: UUID,
+        customerId: UUID,
+        seatIds: List<UUID>
+    ): HoldDetails {
+
+        val holdId = createHold(
+            sessionId,
+            customerId,
+            seatIds
+        )
+
+        return getHold(holdId, customerId)
+    }
+
 }

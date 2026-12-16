@@ -60,33 +60,4 @@ class SeatAvailabilityController(
         )
     }
 
-    @ExceptionHandler(SessionNotFoundException::class)
-    fun sessionNotFound(): ResponseEntity<ProblemDetail> =
-        problem(HttpStatus.NOT_FOUND, "not-found")
-
-    private fun problem(
-        status: HttpStatus,
-        code: String
-    ): ResponseEntity<ProblemDetail> {
-
-        val body = ProblemDetail.forStatus(status).apply {
-            type = URI.create(
-                "https://tickets.example.com/problems/$code"
-            )
-            title = code.replace("-", " ")
-            setProperty("code", code)
-        }
-
-        val response = ResponseEntity.status(status)
-            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
-
-        if (status == HttpStatus.UNAUTHORIZED) {
-            response.header(
-                HttpHeaders.WWW_AUTHENTICATE,
-                "Bearer"
-            )
-        }
-
-        return response.body(body)
-    }
 }

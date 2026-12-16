@@ -20,4 +20,10 @@ interface HoldServiceI {
         holdId: UUID,
         customerId: UUID
     )
+
+    fun createHoldWithDetails(
+        sessionId: UUID,
+        customerId: UUID,
+        seatIds: List<UUID>
+    ): HoldDetails
 }
