@@ -20,6 +20,7 @@ import org.mockito.Mockito.`when`
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import tools.jackson.databind.ObjectMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.OffsetDateTime
 import java.util.Optional
 import java.util.UUID
@@ -45,6 +46,26 @@ class OutgoingMessagesServiceTest {
         assertEquals("""{"type":"ORDER_PAID"}""", saved.payload)
         assertEquals(occurredAt, saved.createdAt)
         assertNull(saved.publishedAt)
+    }
+
+    @Test
+    fun `the correlation id is in the stored JSON and is read back for the publisher`() {
+        val service = OutgoingMessagesService(repo, jacksonObjectMapper())
+
+        service.recordOrderPaid(payload(), OffsetDateTime.now())
+
+        val captor = argumentCaptor<OutgoingMessagesEntity>()
+        verify(repo).save(captor.capture())
+        val saved = captor.firstValue.apply { id = UUID.randomUUID() }
+        val json = jacksonObjectMapper().readTree(saved.payload)
+        assertEquals("corr-1", json.path("correlationId").stringValue())
+
+        // A message stored before this field existed has no id
+        val old = entity(MessageTypes.ORDER_PAID.name, "{}", OffsetDateTime.now(), null)
+            .apply { id = UUID.randomUUID() }
+        `when`(repo.findAllByPublishedAtIsNullOrderByCreatedAtAsc()).thenReturn(listOf(saved, old))
+
+        assertEquals(listOf("corr-1", null), service.findPendingMessages().map { it.correlationId })
     }
 
     @Test
@@ -90,6 +111,7 @@ class OutgoingMessagesServiceTest {
     private fun payload(): IssueTicketPayload = IssueTicketPayload(
         type = MessageTypes.ORDER_PAID,
         version = 1,
+        correlationId = "corr-1",
         data = IssueTicketData(
             orderId = EntityId(UUID.randomUUID()),
             customerId = EntityId(UUID.randomUUID()),

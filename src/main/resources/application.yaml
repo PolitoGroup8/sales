@@ -21,6 +21,12 @@ spring:
           multiplier: 2.0
           max-retries: 3
 
+logging:
+  pattern:
+    # Every log line shows the correlation id of the request or event being handled
+    # (package correlation); empty brackets when there is none.
+    correlation: "[%X{correlationId:-}] "
+
 app:
   holds:
     expiration-cron: "*/5 * * * * *"

@@ -17,6 +17,7 @@ fun IssueTicketPayload.toDTO(): IssueTicketPayloadDTO =
     IssueTicketPayloadDTO(
         type = type.name,
         version = version,
+        correlationId = correlationId,
         data = data.toDTO()
     )
 
@@ -25,6 +26,7 @@ fun IssueTicketData.toDTO(): IssueTicketDataDTO =
         orderId = orderId.value.toString(),
         customerId = customerId.value.toString(),
         customerEmail = customerEmail.value,
+        customerName = customerName,
         event = event.toDTO(),
         lines = lines.map { it.toDTO() }
     )
@@ -51,6 +53,7 @@ fun IssueTicketPayloadDTO.toDomain(): IssueTicketPayload =
     IssueTicketPayload(
         type = MessageTypes.valueOf(type),
         version = version,
+        correlationId = correlationId,
         data = data.toDomain()
     )
 
@@ -59,6 +62,7 @@ fun IssueTicketDataDTO.toDomain(): IssueTicketData =
         orderId = EntityId.fromString(orderId),
         customerId = EntityId.fromString(customerId),
         customerEmail = Email(customerEmail),
+        customerName = customerName,
         event = event.toDomain(),
         lines = lines.map { it.toDomain() }
     )
