@@ -17,6 +17,7 @@ data class OMPaymentSucceeded(
 data class IssueTicketPayload(
     val type: MessageTypes = MessageTypes.ORDER_PAID,
     val version: Int = 1,
+    val correlationId: String,
     val data: IssueTicketData
 )
 
@@ -24,6 +25,7 @@ data class IssueTicketData(
     val orderId: EntityId,
     val customerId: EntityId,
     val customerEmail: Email,
+    val customerName: String? = null,
     val event: IssueTicketEvent,
     val lines: List<IssueTicketLine>
 )

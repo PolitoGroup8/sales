@@ -58,6 +58,7 @@ object TestFixtures {
         eventId: UUID = EVENT_ID,
         orderId: UUID = ORDER_ID,
         paymentId: UUID = PAYMENT_ID,
+        correlationId: String? = null,
     ) = PaymentSucceededEventDTO(
         eventId = eventId.toString(),
         occurredAt = "2026-11-20T20:30:00Z",
@@ -68,6 +69,7 @@ object TestFixtures {
             orderId = orderId.toString(),
             paymentId = paymentId.toString(),
         ),
+        correlationId = correlationId,
     )
 
     fun salesSession() = SalesSessionEntity(
@@ -87,6 +89,8 @@ object TestFixtures {
     fun order(
         session: SalesSessionEntity = salesSession(),
         status: String = OrderStatus.PENDING_PAYMENT.name,
+        customerEmail: String? = "mario.rossi@example.test",
+        customerName: String? = "Mario Rossi",
     ) = OrdersEntity(
         salesSession = session,
         customerId = CUSTOMER_ID,
@@ -94,6 +98,8 @@ object TestFixtures {
         currency = "EUR",
         status = status,
         expiresAt = OffsetDateTime.parse("2026-11-20T20:45:00Z"),
+        customerEmail = customerEmail,
+        customerName = customerName,
     ).apply { id = ORDER_ID }
 
     fun seat(

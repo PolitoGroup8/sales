@@ -4,10 +4,12 @@ package it.polito.wa2.group8.sales.messaging.dto
  * {
  *   "type": "ORDER_PAID",
  *   "version": 1,
+ *   "correlationId": "acquisto-prova-1",
  *   "data": {
  *     "orderId": "66666666-6666-6666-6666-666666666661",
  *     "customerId": "99999999-9999-9999-9999-999999999992",
  *     "customerEmail": "customer@example.test",
+ *     "customerName": "Mario Rossi",
  *     "event": {
  *       "eventId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
  *       "sessionId": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
@@ -31,6 +33,7 @@ package it.polito.wa2.group8.sales.messaging.dto
 data class IssueTicketPayloadDTO(
     val type: String,
     val version: Int,
+    val correlationId: String,
     val data: IssueTicketDataDTO
 )
 
@@ -38,6 +41,7 @@ data class IssueTicketDataDTO(
     val orderId: String,
     val customerId: String,
     val customerEmail: String,
+    val customerName: String? = null,
     val event: IssueTicketEventDTO,
     val lines: List<IssueTicketLineDTO>
 )

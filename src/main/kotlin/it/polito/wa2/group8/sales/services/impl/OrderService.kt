@@ -1,5 +1,6 @@
 package it.polito.wa2.group8.sales.services.impl
 
+import it.polito.wa2.group8.sales.correlation.CorrelationId
 import it.polito.wa2.group8.sales.db.entities.OrderItemsEntity
 import it.polito.wa2.group8.sales.db.entities.OrderPaymentsEntity
 import it.polito.wa2.group8.sales.db.entities.OrdersEntity
@@ -194,15 +195,18 @@ class OrderService(
         orderItemsWithSeats: List<OrderItemsEntity>
     ): IssueTicketPayload {
         val sessionEntity = orderEntity.salesSession
-        val customerEmail = fakeLookupCustomerEmail(orderEntity.customerId)
+        val customerEmail = orderEntity.customerEmail
+            ?: placeholderEmail(orderEntity.customerId)
 
         return IssueTicketPayload(
             type = MessageTypes.ORDER_PAID,
             version = 1,
+            correlationId = CorrelationId.current(),
             data = IssueTicketData(
                 orderId = EntityId(orderEntity.id!!),
                 customerId = EntityId(orderEntity.customerId),
                 customerEmail = Email(customerEmail),
+                customerName = orderEntity.customerName,
                 event = IssueTicketEvent(
                     eventId = EntityId(sessionEntity.catalogEventId),
                     sessionId = EntityId(sessionEntity.catalogSessionId),
@@ -224,6 +228,7 @@ class OrderService(
         )
     }
 
-    private fun fakeLookupCustomerEmail(customerId: UUID): String =
+    /** Only for the orders without a contact: the ones created before V3 and the local seed data. */
+    private fun placeholderEmail(customerId: UUID): String =
         "user-${customerId}@example.com"
 }

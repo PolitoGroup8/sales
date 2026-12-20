@@ -1,5 +1,6 @@
 package it.polito.wa2.group8.sales.unit.services
 
+import it.polito.wa2.group8.sales.correlation.CorrelationId
 import it.polito.wa2.group8.sales.db.entities.OrderItemsEntity
 import it.polito.wa2.group8.sales.db.entities.OrderPaymentsEntity
 import it.polito.wa2.group8.sales.db.entities.OrdersEntity
@@ -62,7 +63,7 @@ class OrderServiceTest {
         val item = orderItem(order, seat)
         stubPendingOrder(order, listOf(item))
 
-        service.holdPaymentSucceeded(paymentSucceeded())
+        CorrelationId.with("corr-1") { service.holdPaymentSucceeded(paymentSucceeded()) }
 
         assertEquals(OrderStatus.PAID.name, order.status)
         verify(ordersRepo).save(order)
@@ -80,14 +81,28 @@ class OrderServiceTest {
         val payload = payloadCaptor.firstValue
         assertEquals(MessageTypes.ORDER_PAID, payload.type)
         assertEquals(1, payload.version)
+        assertEquals("corr-1", payload.correlationId)
         assertEquals(ORDER_ID, payload.data.orderId.value)
         assertEquals(CUSTOMER_ID, payload.data.customerId.value)
-        assertEquals("user-$CUSTOMER_ID@example.com", payload.data.customerEmail.value)
+        assertEquals("mario.rossi@example.test", payload.data.customerEmail.value)
+        assertEquals("Mario Rossi", payload.data.customerName)
         assertEquals("Concert", payload.data.event.eventTitle)
         assertEquals("Torino", payload.data.event.venueCity)
         assertEquals(1, payload.data.lines.size)
         assertEquals(CATALOG_SEAT_ID, payload.data.lines[0].catalogSeatId.value)
         assertEquals("A2", payload.data.lines[0].catalogSeatLabel)
+    }
+
+    @Test
+    fun `an order without a contact is still confirmed, with a placeholder email`() {
+        val order = order(customerEmail = null, customerName = null)
+        stubPendingOrder(order, listOf(orderItem(order)))
+
+        service.holdPaymentSucceeded(paymentSucceeded())
+
+        val payloadCaptor = argumentCaptor<IssueTicketPayload>()
+        verify(outgoingMessagesService).recordOrderPaid(payloadCaptor.capture(), any())
+        assertEquals("user-$CUSTOMER_ID@example.com", payloadCaptor.firstValue.data.customerEmail.value)
     }
 
     @Test

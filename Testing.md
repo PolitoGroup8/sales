@@ -47,6 +47,7 @@ No headers needed
 ```json
 {
   "eventId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "correlationId": "acquisto-prova-1",
   "occurredAt": "2026-11-20T20:30:00Z",
   "type": "PAYMENT_SUCCESS",
   "message": "Payment succeeded",
@@ -79,6 +80,14 @@ WHERE id = '66666666-6666-6666-6666-666666666662';
 SELECT external_message_id, message_type, payload, processed_at
 FROM incoming_messages
 WHERE external_message_id = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
+```
+
+The log lines of this payment show `[acquisto-prova-1]`, and the stored `ORDER_PAID` has the same `correlationId`:
+
+```sql
+SELECT payload ->> 'correlationId' AS correlation_id, published_at
+FROM outgoing_messages
+ORDER BY created_at DESC LIMIT 1;
 ```
 
 ## 4. Duplicate test

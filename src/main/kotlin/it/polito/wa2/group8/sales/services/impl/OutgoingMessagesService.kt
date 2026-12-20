@@ -54,7 +54,10 @@ class OutgoingMessagesService(
                 PendingOutgoingMessage(
                     id = id,
                     messageType = type,
-                    payloadJson = entity.payload
+                    payloadJson = entity.payload,
+                    correlationId = objectMapper.readTree(entity.payload)
+                        ?.path("correlationId")
+                        ?.stringValue(null)
                 )
             }
     }

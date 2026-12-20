@@ -70,10 +70,10 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     // ── Integration test (Testcontainers) ────────────────────────────────────
-    integrationTestImplementation("org.testcontainers:testcontainers:1.21.0")
-    integrationTestImplementation("org.testcontainers:junit-jupiter:1.21.0")
-    integrationTestImplementation("org.testcontainers:postgresql:1.21.0")
-    integrationTestImplementation("org.testcontainers:rabbitmq:1.21.0")
+    integrationTestImplementation("org.testcontainers:testcontainers:1.21.4")
+    integrationTestImplementation("org.testcontainers:junit-jupiter:1.21.4")
+    integrationTestImplementation("org.testcontainers:postgresql:1.21.4")
+    integrationTestImplementation("org.testcontainers:rabbitmq:1.21.4")
     integrationTestImplementation("org.springframework.amqp:spring-rabbit-test")
 }
 

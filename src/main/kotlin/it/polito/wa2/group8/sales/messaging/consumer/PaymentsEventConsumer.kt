@@ -1,5 +1,6 @@
 package it.polito.wa2.group8.sales.messaging.consumer
 
+import it.polito.wa2.group8.sales.correlation.CorrelationId
 import it.polito.wa2.group8.sales.exceptions.OrderDataAnomalyException
 import it.polito.wa2.group8.sales.messaging.constant.RabbitQueues
 import it.polito.wa2.group8.sales.messaging.dto.PaymentSucceededEventDTO
@@ -21,6 +22,12 @@ class PaymentsEventConsumer(
 
     @RabbitListener(queues = [RabbitQueues.PAYMENTS_EVENTS_QUEUE])
     fun consume(rabbitEventDTO: RabbitEventDTO) {
+        CorrelationId.with(CorrelationId.orNew(rabbitEventDTO.correlationId)) {
+            handle(rabbitEventDTO)
+        }
+    }
+
+    private fun handle(rabbitEventDTO: RabbitEventDTO) {
         try {
             when (rabbitEventDTO) {
                 is PaymentSucceededEventDTO ->
