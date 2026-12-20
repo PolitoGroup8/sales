@@ -20,6 +20,15 @@ class CorrelationIdFilter : OncePerRequestFilter() {
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         val id = CorrelationId.orNew(request.getHeader(CorrelationId.HEADER))
         response.setHeader(CorrelationId.HEADER, id)
-        CorrelationId.with(id) { chain.doFilter(request, response) }
+        CorrelationId.with(id) {
+            try {
+                chain.doFilter(request, response)
+            } catch (ex: Exception) {
+                // Tomcat logs the stack trace of an unexpected error after this filter, when the
+                // id is gone: this line, just before it, tells which request failed.
+                logger.error("${request.method} ${request.requestURI} failed: ${(ex.cause ?: ex).javaClass.simpleName}")
+                throw ex
+            }
+        }
     }
 }
