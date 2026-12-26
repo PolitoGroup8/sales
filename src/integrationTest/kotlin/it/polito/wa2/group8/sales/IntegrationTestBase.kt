@@ -1,5 +1,6 @@
 package it.polito.wa2.group8.sales
 
+import it.polito.wa2.group8.sales.security.TestTokens
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -48,6 +49,9 @@ abstract class IntegrationTestBase {
             registry.add("spring.rabbitmq.port") { rabbit.amqpPort }
             registry.add("spring.rabbitmq.username", rabbit::getAdminUsername)
             registry.add("spring.rabbitmq.password", rabbit::getAdminPassword)
+            // Keycloak
+            registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri") { TestTokens.ISSUER }
+            registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri") { TestTokens.jwkSetUri }
         }
     }
 }

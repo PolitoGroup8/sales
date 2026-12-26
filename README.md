@@ -96,6 +96,18 @@ scripts\deploy.bat down
 
 To start Sales together with other microservices (for example `sales_rabbitmq`), use the setup script of the `configuration` repository, which handles cloning, starting and stopping the combined environments.
 
+### 5. Authentication
+
+Every endpoint needs an access token of the `ticketing` realm of Keycloak, in the `Authorization: Bearer` header. Start Keycloak from the `configuration` repository (environment `keycloak`), whose README lists the test users and shows how to get a token.
+
+* **401**: the token is missing, expired or not valid. Sales checks signature, issuer, audience (`ticketing-api`) and expiry.
+* **403**: the token is valid, but the role is not the right one. The rules are in `security/SecurityConfig.kt`.
+* **404**: the role is right, but the resource belongs to another customer. The queries filter by `customer_id`, which is the `sub` of the token.
+
+**A new endpoint is closed (403) until it has a rule in `SecurityConfig.kt`.** Add its row to the matrix in `SecurityIntegrationTest.kt` too. The rules for `/api/v1/orders` are already there.
+
+Sales uses no cookies, so it needs no CSRF protection. CORS is not enabled: browsers cannot call Sales from another origin.
+
 ## 1. Relational schema
 
 The diagram shows the relationships internal to the Sales database. The `catalog_*` and `payments_*` identifiers are references to external systems and, intentionally, have no foreign keys. The `sales_*` columns of `order_items` and `order_payments` are data owned by Sales or references to Sales' own tables.
