@@ -7,6 +7,8 @@ import org.springframework.http.MediaType
 import org.springframework.http.ProblemDetail
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.security.access.AccessDeniedException
+import org.springframework.security.core.AuthenticationException
 import org.springframework.web.HttpMediaTypeNotSupportedException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
@@ -23,6 +25,16 @@ class SalesExceptionHandler {
     @ExceptionHandler(ApiException::class)
     fun apiException(ex: ApiException) =
         problem(ex.status, ex.code)
+
+    // Token missing, expired or not valid (from SecurityConfig)
+    @ExceptionHandler(AuthenticationException::class)
+    fun unauthenticated() =
+        problem(HttpStatus.UNAUTHORIZED, "unauthenticated")
+
+    // Valid token, wrong role (from SecurityConfig)
+    @ExceptionHandler(AccessDeniedException::class)
+    fun forbidden() =
+        problem(HttpStatus.FORBIDDEN, "forbidden")
 
     @ExceptionHandler(
         SessionNotFoundException::class,

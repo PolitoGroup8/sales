@@ -47,6 +47,9 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
 
+    // tokens of Keycloak
+    implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
+
     // jackson
     implementation("tools.jackson.module:jackson-module-kotlin")
 

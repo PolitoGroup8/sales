@@ -9,6 +9,13 @@ spring:
   flyway:
     enabled: true
 
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Without this line a token issued for another application would be accepted.
+          audiences: ticketing-api
+
   rabbitmq:
     publisher-confirm-type: correlated
     publisher-returns: true
