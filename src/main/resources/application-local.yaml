@@ -22,9 +22,16 @@ spring:
       resourceserver:
         jwt:
           issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8180/realms/ticketing}
-          # Separate from the issuer: in Docker the keys are at http://keycloak:8080, but the
-          # tokens still say localhost.
+          # Separate from the issuer: in Docker the keys are at http://authentication:8080,
+          # but the tokens still say localhost.
           jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/ticketing/protocol/openid-connect/certs}
+      client:
+        registration:
+          sales-service:
+            client-secret: ${KEYCLOAK_SALES_CLIENT_SECRET}
+        provider:
+          keycloak:
+            token-uri: ${KEYCLOAK_TOKEN_URI:http://localhost:8180/realms/ticketing/protocol/openid-connect/token}
 
 app:
   outbox:

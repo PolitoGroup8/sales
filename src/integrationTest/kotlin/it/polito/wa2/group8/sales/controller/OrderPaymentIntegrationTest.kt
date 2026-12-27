@@ -2,10 +2,12 @@ package it.polito.wa2.group8.sales.controller
 
 import com.sun.net.httpserver.HttpServer
 import it.polito.wa2.group8.sales.HoldIntegrationTestBase
+import it.polito.wa2.group8.sales.clients.PaymentsClient
 import it.polito.wa2.group8.sales.correlation.CorrelationId
 import it.polito.wa2.group8.sales.domain.Currency
 import it.polito.wa2.group8.sales.domain.CustomerContact
 import it.polito.wa2.group8.sales.domain.OrderCreationRequest
+import it.polito.wa2.group8.sales.domain.OrderPrice
 import it.polito.wa2.group8.sales.domain.types.Amount
 import it.polito.wa2.group8.sales.messaging.consumer.PaymentsEventConsumer
 import it.polito.wa2.group8.sales.messaging.domain.Money
@@ -19,6 +21,7 @@ import it.polito.wa2.group8.sales.unit.TestFixtures.paymentSucceededEvent
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -27,6 +30,7 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.support.TransactionTemplate
@@ -37,10 +41,13 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertThrows
 
 /** Payment start and order expiration, which compete for the same orders. Payments is a stub HTTP server. */
@@ -51,8 +58,12 @@ class OrderPaymentIntegrationTest : HoldIntegrationTestBase() {
         @Volatile
         private var answer: (String, String?) -> Pair<Int, String> = { _, _ -> 503 to "{}" }
 
+        /** The Authorization header of every request received by the stub. */
+        private val authorizations = CopyOnWriteArrayList<String?>()
+
         private val payments = HttpServer.create(InetSocketAddress("localhost", 0), 0).apply {
             createContext("/api/v1/payments") { exchange ->
+                authorizations += exchange.requestHeaders.getFirst("Authorization")
                 val (status, body) = answer(
                     exchange.requestBody.readAllBytes().decodeToString(),
                     exchange.requestHeaders.getFirst(CorrelationId.HEADER)
@@ -69,6 +80,36 @@ class OrderPaymentIntegrationTest : HoldIntegrationTestBase() {
         fun paymentsUrl(registry: DynamicPropertyRegistry) {
             registry.add("app.payments.base-url") { "http://localhost:${payments.address.port}" }
         }
+
+        /** Every token given by the stub is different: service-token-1, service-token-2... */
+        private val tokensGiven = AtomicInteger()
+        private val tokenRequests = CopyOnWriteArrayList<Pair<String?, String>>()
+
+        /** What the stub of Keycloak does before giving the token: returns the status. */
+        @Volatile
+        private var keycloakStatus: () -> Int = { 200 }
+
+        private val keycloak = HttpServer.create(InetSocketAddress("localhost", 0), 0).apply {
+            createContext("/token") { exchange ->
+                tokenRequests += exchange.requestHeaders.getFirst("Authorization") to
+                        exchange.requestBody.readAllBytes().decodeToString()
+                val status = keycloakStatus()
+                val body = if (status != 200) "{}" else
+                    """{"access_token":"service-token-${tokensGiven.incrementAndGet()}","token_type":"Bearer","expires_in":300}"""
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(status, body.toByteArray().size.toLong())
+                exchange.responseBody.use { it.write(body.toByteArray()) }
+            }
+            start()
+        }
+
+        @DynamicPropertySource
+        @JvmStatic
+        fun tokenUrl(registry: DynamicPropertyRegistry) {
+            registry.add("spring.security.oauth2.client.provider.keycloak.token-uri") {
+                "http://localhost:${keycloak.address.port}/token"
+            }
+        }
     }
 
     @LocalServerPort
@@ -81,6 +122,8 @@ class OrderPaymentIntegrationTest : HoldIntegrationTestBase() {
     @Autowired lateinit var events: PaymentsEventHandlerI
     @Autowired lateinit var transaction: TransactionTemplate
     @Autowired lateinit var json: ObjectMapper
+    @Autowired lateinit var serviceTokens: OAuth2AuthorizedClientService
+    @Autowired lateinit var paymentsClient: PaymentsClient
 
     private val customer = UUID.randomUUID()
     private val paymentId = UUID.randomUUID()
@@ -94,6 +137,10 @@ class OrderPaymentIntegrationTest : HoldIntegrationTestBase() {
             customer, "checkout-1", OrderCreationRequest(hold, CustomerContact("anna@example.test"))
         ).orderId
         answer = { _, _ -> 201 to payment() }
+        keycloakStatus = { 200 }
+        serviceTokens.removeAuthorizedClient("sales-service", "sales-service")
+        tokenRequests.clear()
+        authorizations.clear()
     }
 
     @AfterEach
@@ -187,6 +234,43 @@ class OrderPaymentIntegrationTest : HoldIntegrationTestBase() {
         assertEquals(202, pay().statusCode())
         assertEquals("PENDING_PAYMENT", orderStatus())
         assertTrue(requested())
+    }
+
+    @Test
+    fun `Payments receives the token of Sales, asked once for all the customers`() {
+        assertEquals(200, pay().statusCode())
+        assertNotNull(paymentsClient.createOrRecover(order, OrderPrice("50.00", "EUR"))) // not from the customer
+
+        assertEquals(List(2) { "Bearer service-token-${tokensGiven.get()}" }, authorizations)
+        val (credentials, form) = tokenRequests.single()
+        assertEquals("Basic " + Base64.getEncoder().encodeToString("sales-service:test-secret".toByteArray()), credentials)
+        assertTrue("grant_type=client_credentials" in form, form)
+    }
+
+    @Test
+    fun `a token refused by Payments is replaced at the next attempt`() {
+        answer = { _, _ -> 401 to "{}" }
+        assertEquals(202, pay().statusCode())
+
+        answer = { _, _ -> 200 to payment() }
+        assertEquals(200, pay().statusCode())
+        assertEquals(2, authorizations.distinct().size, authorizations.toString())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["error", "wrong secret", "too slow"])
+    fun `without a token Payments is not called and the payment can be retried`(problem: String) {
+        keycloakStatus = when (problem) {
+            "error" -> { { 503 } }
+            "wrong secret" -> { { 401 } }
+            else -> { { Thread.sleep(4_000); 200 } }
+        }
+        assertEquals(202, pay().statusCode())
+        assertEquals("PENDING_PAYMENT", orderStatus())
+        assertEquals(emptyList<String?>(), authorizations)
+
+        keycloakStatus = { 200 }
+        assertEquals(200, pay().statusCode())
     }
 
     @Test

@@ -4,6 +4,15 @@ spring:
     enabled: true
   jpa:
     show-sql: false
+  security:
+    oauth2:
+      client:
+        registration:
+          sales-service:
+            client-secret: test-secret
+        provider:
+          keycloak:
+            token-uri: http://localhost:1 # nobody listens here
   rabbitmq:
     listener:
       simple:
