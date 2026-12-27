@@ -15,6 +15,13 @@ spring:
         jwt:
           # Without this line a token issued for another application would be accepted.
           audiences: ticketing-api
+      # The identity of Sales itself, to call Payments: not the token of the customer.
+      client:
+        registration:
+          sales-service:
+            provider: keycloak
+            client-id: sales-service
+            authorization-grant-type: client_credentials
 
   rabbitmq:
     publisher-confirm-type: correlated

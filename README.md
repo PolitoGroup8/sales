@@ -98,7 +98,7 @@ To start Sales together with other microservices (for example `sales_rabbitmq`),
 
 ### 5. Authentication
 
-Every endpoint needs an access token of the `ticketing` realm of Keycloak, in the `Authorization: Bearer` header. Start Keycloak from the `configuration` repository (environment `keycloak`), whose README lists the test users and shows how to get a token.
+Every endpoint needs an access token of the `ticketing` realm of Keycloak, in the `Authorization: Bearer` header. Keycloak is in the `authentication` repository, whose README lists the test users and shows how to get a token.
 
 * **401**: the token is missing, expired or not valid. Sales checks signature, issuer, audience (`ticketing-api`) and expiry.
 * **403**: the token is valid, but the role is not the right one. The rules are in `security/SecurityConfig.kt`.
@@ -198,9 +198,12 @@ is safe and recovers the same payment, so it is also the way to retry after a 20
 Before calling Payments, Sales saves `payment_requested_at`. From then on **the order no
 longer expires by itself**: only the outcome sent by Payments can release its seats.
 
+Payments accepts only Sales, so the call carries a token of Sales (Keycloak client
+`sales-service`, secret in `KEYCLOAK_SALES_CLIENT_SECRET`), not the one of the customer. It is
+reused until it expires. If Keycloak does not answer, the customer gets a 202 as well.
+
 Not available yet: Payments does not implement `POST /api/v1/payments`, so the answer is
-always 202. Sales sends no service token, because Keycloak has no client for it. Payments
-does not publish `PAYMENT_FAILED` yet, so an order whose payment was requested and never
+always 202. Payments does not publish `PAYMENT_FAILED` yet, so an order whose payment was requested and never
 succeeds keeps its seats `HELD`.
 
 ## 1. Relational schema
