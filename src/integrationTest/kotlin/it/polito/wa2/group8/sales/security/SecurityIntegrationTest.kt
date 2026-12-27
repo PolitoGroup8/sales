@@ -3,7 +3,10 @@ package it.polito.wa2.group8.sales.security
 import it.polito.wa2.group8.sales.HoldIntegrationTestBase
 import it.polito.wa2.group8.sales.correlation.CorrelationId
 import it.polito.wa2.group8.sales.domain.HoldStatus
+import it.polito.wa2.group8.sales.domain.CustomerContact
+import it.polito.wa2.group8.sales.domain.OrderCreationRequest
 import it.polito.wa2.group8.sales.services.HoldServiceI
+import it.polito.wa2.group8.sales.services.OrderCreationServiceI
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -31,12 +34,23 @@ class SecurityIntegrationTest : HoldIntegrationTestBase() {
     @Autowired
     lateinit var holdService: HoldServiceI
 
+    @Autowired
+    lateinit var orders: OrderCreationServiceI
+
     private val customerId = UUID.randomUUID()
 
-    /** Placeholders: {session} is on sale, {hold} belongs to [customerId]. */
+    /** Placeholders: {session} is on sale, {hold} and {order} belong to [customerId]. */
     private fun call(method: String, path: String, token: String?): HttpResponse<String> {
         var target = path.replace("{session}", catalogSessionId.toString())
         if ("{hold}" in target) target = target.replace("{hold}", createHold().toString())
+
+        if ("{order}" in target) {
+            val order = orders.createOrder(
+                customerId, UUID.randomUUID().toString(),
+                OrderCreationRequest(createHold(), CustomerContact("customer@example.test"))
+            )
+            target = target.replace("{order}", order.orderId.toString())
+        }
 
         val body = when {
             method != "POST" -> HttpRequest.BodyPublishers.noBody()
@@ -81,6 +95,11 @@ class SecurityIntegrationTest : HoldIntegrationTestBase() {
         "DELETE, /api/v1/holds/{hold},                          CUSTOMER,   204",
         "DELETE, /api/v1/holds/{hold},                          ORGANIZER,  403",
         "DELETE, /api/v1/holds/{hold},                          GATE_STAFF, 403",
+
+        "GET,    /api/v1/orders/{order},                        ,           401",
+        "GET,    /api/v1/orders/{order},                        CUSTOMER,   200",
+        "GET,    /api/v1/orders/{order},                        ORGANIZER,  403",
+        "GET,    /api/v1/orders/{order},                        GATE_STAFF, 403",
     )
     fun `each role gets the answer of the matrix`(method: String, path: String, role: String?, expected: Int) {
         val response = call(method, path, role?.let { TestTokens.token(it, customerId) })
@@ -101,7 +120,6 @@ class SecurityIntegrationTest : HoldIntegrationTestBase() {
     @CsvSource(
         "POST, /api/v1/orders",
         "GET,  /api/v1/orders",
-        "GET,  /api/v1/orders/66666666-6666-6666-6666-666666666661",
         "POST, /api/v1/orders/66666666-6666-6666-6666-666666666661/payments",
     )
     fun `orders are only for customers`(method: String, path: String) {

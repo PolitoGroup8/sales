@@ -77,44 +77,6 @@ class HoldController(
         )
     }
 
-    private fun requireCustomer(
-        request: HttpServletRequest
-    ): UUID {
-
-        val principal = request.userPrincipal
-            ?: throw ApiException(
-                HttpStatus.UNAUTHORIZED,
-                "unauthenticated"
-            )
-
-        if (!request.isUserInRole("CUSTOMER")) {
-            throw ApiException(
-                HttpStatus.FORBIDDEN,
-                "forbidden"
-            )
-        }
-
-        return parseUuid(principal.name)
-            ?: throw ApiException(
-                HttpStatus.UNAUTHORIZED,
-                "unauthenticated"
-            )
-    }
-
-    private fun parseUuid(value: String): UUID? =
-        runCatching {
-            UUID.fromString(value)
-        }.getOrNull()?.takeIf {
-            it.toString().equals(value, ignoreCase = true)
-        }
-
-    private fun resourceId(value: String): UUID =
-        parseUuid(value)
-            ?: throw ApiException(
-                HttpStatus.NOT_FOUND,
-                "not-found"
-            )
-
     private fun parseSeatIds(
         body: JsonNode
     ): List<UUID> {

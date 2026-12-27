@@ -48,21 +48,22 @@ object TestTokens {
         audience: String = "ticketing-api",
         expiresAt: Instant = Instant.now().plusSeconds(300),
         signedWith: RSAKey = key,
+        subject: String? = userId.toString(),
     ): String =
         SignedJWT(
             JWSHeader.Builder(JWSAlgorithm.RS256).type(JOSEObjectType.JWT).keyID(signedWith.keyID).build(),
-            claims(role, userId, issuer, audience, expiresAt),
+            claims(role, subject, issuer, audience, expiresAt),
         ).apply { sign(RSASSASigner(signedWith)) }.serialize()
 
     /** Declares "alg": "none" and has no signature. */
     fun unsignedToken(role: String): String =
-        PlainJWT(claims(role, UUID.randomUUID(), ISSUER, "ticketing-api", Instant.now().plusSeconds(300))).serialize()
+        PlainJWT(claims(role, UUID.randomUUID().toString(), ISSUER, "ticketing-api", Instant.now().plusSeconds(300))).serialize()
 
-    private fun claims(role: String?, userId: UUID, issuer: String, audience: String, expiresAt: Instant) =
+    private fun claims(role: String?, subject: String?, issuer: String, audience: String, expiresAt: Instant) =
         JWTClaimsSet.Builder()
             .issuer(issuer)
             .audience(audience)
-            .subject(userId.toString())
+            .subject(subject)
             .issueTime(Date.from(expiresAt.minusSeconds(300)))
             .expirationTime(Date.from(expiresAt))
             .claim("realm_access", mapOf("roles" to listOfNotNull(role)))

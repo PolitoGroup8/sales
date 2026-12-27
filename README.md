@@ -108,6 +108,32 @@ Every endpoint needs an access token of the `ticketing` realm of Keycloak, in th
 
 Sales uses no cookies, so it needs no CSRF protection. CORS is not enabled: browsers cannot call Sales from another origin.
 
+### 6. Reading an order after checkout
+
+The browser returns to the frontend with the order ID. The frontend calls
+`GET /api/v1/orders/{orderId}` with the customer's Bearer access token. Sales
+reads the committed order, including its original seat prices and labels. A
+redirect never confirms payment. If the order is still `PENDING_PAYMENT`, the
+frontend can retry the GET while Sales processes the payment event. A polling
+timeout leaves the order unchanged.
+
+```bash
+curl -H "Authorization: Bearer $ACCESS_TOKEN" \
+  "http://localhost:8080/api/v1/orders/$ORDER_ID"
+```
+
+| HTTP status | Meaning |
+|---|---|
+| 200 | The customer's current order. Responses use `Cache-Control: no-store`. |
+| 401 | Missing or invalid token, or the subject is not a UUID. |
+| 403 | The token lacks the `CUSTOMER` role in `realm_access.roles`. |
+| 404 | The order ID is invalid, missing from the database, or owned by another subject. |
+
+The API maps the stored status `PAYMENT_FAILED` to `FAILED` and preserves
+`CANCELLED` for existing orders. Legacy orders without an email have
+`customerContact: null`. Sales stores payment references only, so `payment`
+remains null even for a paid order. Use the top-level `status` for confirmation.
+
 ## 1. Relational schema
 
 The diagram shows the relationships internal to the Sales database. The `catalog_*` and `payments_*` identifiers are references to external systems and, intentionally, have no foreign keys. The `sales_*` columns of `order_items` and `order_payments` are data owned by Sales or references to Sales' own tables.
@@ -115,9 +141,14 @@ The diagram shows the relationships internal to the Sales database. The `catalog
 ```mermaid
 erDiagram
    sales_sessions ||--o{ session_seats : contains
+   sales_sessions ||--o{ holds : receives
    sales_sessions ||--o{ orders : receives
+   holds ||--|{ hold_items : contains
+   holds |o--o| orders : converted_into
    orders ||--|{ order_items : contains
    orders ||--o{ order_payments : has
+   orders ||--o{ order_idempotency_keys : created_by
+   session_seats ||--o{ hold_items : referenced_by
    session_seats ||--o{ order_items : referenced_by
 
    sales_sessions {
@@ -125,10 +156,13 @@ erDiagram
       UUID catalog_event_id
       UUID catalog_session_id UK
       UUID catalog_venue_id
+      VARCHAR catalog_event_name
       TIMESTAMPTZ catalog_session_start_at
       TIMESTAMPTZ catalog_sales_start_at
       TIMESTAMPTZ catalog_sales_end_at
       INTEGER catalog_max_tickets_per_order
+      VARCHAR catalog_venue_name
+      VARCHAR catalog_venue_city
       BIGINT snapshot_version
       TIMESTAMPTZ snapshot_created_at
       TIMESTAMPTZ snapshot_updated_at
@@ -137,17 +171,40 @@ erDiagram
    session_seats {
       UUID id PK
       UUID sales_session_id FK
+      UUID catalog_sector_id
       UUID catalog_seat_id
       VARCHAR catalog_seat_label
+      VARCHAR catalog_sector_name
       VARCHAR status "FREE, HELD, SOLD"
       VARCHAR catalog_price
       CHAR catalog_currency "EUR, USD, JPY, GBP"
    }
 
-   orders {
+   holds {
       UUID id PK
       UUID sales_session_id FK
       UUID customer_id
+      VARCHAR total_amount
+      CHAR currency "EUR"
+      VARCHAR status "ACTIVE, EXPIRED, RELEASED, CONVERTED"
+      TIMESTAMPTZ created_at
+      TIMESTAMPTZ expires_at
+   }
+
+   hold_items {
+      UUID id PK
+      UUID hold_id FK
+      UUID sales_seat_id FK
+      VARCHAR unit_price
+   }
+
+   orders {
+      UUID id PK
+      UUID sales_session_id FK
+      UUID hold_id FK,UK
+      UUID customer_id
+      VARCHAR customer_email
+      VARCHAR customer_name
       VARCHAR total_amount
       CHAR currency "EUR, USD, JPY, GBP"
       VARCHAR status "PENDING_PAYMENT, PAID, PAYMENT_FAILED, EXPIRED, CANCELLED"
@@ -170,6 +227,16 @@ erDiagram
       VARCHAR sales_seat_label
       VARCHAR sales_unit_price
       CHAR sales_currency "EUR, USD, JPY, GBP"
+   }
+
+   order_idempotency_keys {
+      UUID customer_id PK
+      VARCHAR idempotency_key PK
+      CHAR request_hash
+      UUID order_id FK
+      JSONB response_body
+      TIMESTAMPTZ created_at
+      TIMESTAMPTZ expires_at
    }
 
    incoming_messages {
@@ -201,13 +268,18 @@ Represents the **local snapshot of a Catalog session** that Sales needs in order
 | `catalog_event_id` | Event ID in Catalog |
 | `catalog_session_id` | Session ID in Catalog, unique |
 | `catalog_venue_id` | Venue ID in Catalog |
+| `catalog_event_name` | Event name, received from Catalog |
 | `catalog_session_start_at` | Session start date and time |
 | `catalog_sales_start_at` | Sales opening |
 | `catalog_sales_end_at` | Sales closing |
-| `catalog_max_tickets_per_order` | Maximum number of tickets per order |
-| `snapshot_version` | Snapshot version applied by Sales |
+| `catalog_max_tickets_per_order` | Maximum number of tickets per order, `> 0` |
+| `catalog_venue_name` | Venue name, received from Catalog |
+| `catalog_venue_city` | Venue city, received from Catalog |
+| `snapshot_version` | Latest Catalog snapshot version applied by Sales, `> 0` |
 | `snapshot_created_at` | Snapshot creation |
 | `snapshot_updated_at` | Last snapshot update |
+
+The sales window must be valid (`catalog_sales_end_at > catalog_sales_start_at`). `catalog_event_id` is indexed.
 
 ### 2.2 `session_seats`
 
@@ -217,35 +289,68 @@ Contains one row for each sellable seat associated with a session. Sales keeps *
 |---|---|---|
 | `id` | Internal UUID identifier of the session/seat combination | - |
 | `sales_session_id` | FK to `sales_sessions.id` | - |
+| `catalog_sector_id` | Identifier of the sector in Catalog | - |
+| `catalog_sector_name` | Human-readable sector name, received from Catalog | - |
 | `catalog_seat_id` | Identifier of the physical seat in Catalog | - |
 | `catalog_seat_label` | Human-readable label of the seat, received from Catalog | - |
-| `status` | Commercial availability | `FREE`: available for purchase.<br>`HELD`: locked by an order in `PENDING_PAYMENT`, until the order expires or is paid.<br>`SOLD`: purchased (order `PAID`). |
+| `status` | Commercial availability | `FREE`: available for purchase.<br>`HELD`: locked by an `ACTIVE` hold or by the `PENDING_PAYMENT` order it was converted into.<br>`SOLD`: purchased (order `PAID`). |
+| `catalog_price` | Price received from Catalog in the snapshot, non-negative decimal string | - |
 | `catalog_currency` | `EUR`, `USD`, `JPY`, `GBP` | - |
-| `catalog_price` | Price received from Catalog in the snapshot | - |
 
 The pair (`sales_session_id`, `catalog_seat_id`) is unique. The frontend can combine the seat map returned by Catalog with the availability and prices returned by Sales by using `catalog_seat_id`.
 
-### 2.3 `orders`
+### 2.3 `holds`
 
-Represents the commercial order. An order is created at **checkout**, when the customer confirms the selected seats: in the same transaction the seats are locked (`HELD`) and the payment timer starts. Selecting seats before checkout is not persisted and does not lock anything.
+Represents a **temporary reservation** of seats by a customer. When a hold is created, its seats move from `FREE` to `HELD` in the same transaction and the hold expires 10 minutes later.
 
 | Column | Meaning | Agreed states |
 |---|---|---|
 | `id` | UUID identifier | - |
 | `sales_session_id` | FK to `sales_sessions.id` | - |
+| `customer_id` | Customer that owns the hold | - |
+| `total_amount` | Total amount of the held seats, non-negative decimal string | - |
+| `currency` | ISO 4217 currency code; currently only `EUR` is accepted | - |
+| `status` | Hold status | `ACTIVE`: seats reserved.<br>`EXPIRED`: the time elapsed without confirmation.<br>`RELEASED`: the customer deleted the hold.<br>`CONVERTED`: the customer confirmed it and an order was created. |
+| `created_at` | Creation | - |
+| `expires_at` | Expiration, must be after `created_at` | - |
+
+The partial index `idx_holds_active_expiration` on (`expires_at`, `id`) `WHERE status = 'ACTIVE'` supports the expiration job.
+
+### 2.4 `hold_items`
+
+Contains one row for each seat reserved by a hold.
+
+| Column | Meaning |
+|---|---|
+| `id` | UUID identifier |
+| `hold_id` | FK to `holds.id` |
+| `sales_seat_id` | FK to `session_seats.id`; the pair (`hold_id`, `sales_seat_id`) is unique |
+| `unit_price` | Unit price captured when the hold was created, non-negative decimal string |
+
+### 2.5 `orders`
+
+Represents the commercial order. An order is created by **converting an `ACTIVE` hold**: in the same transaction the hold becomes `CONVERTED`, the order is created in `PENDING_PAYMENT` and its seats stay `HELD`.
+
+| Column | Meaning | Agreed states |
+|---|---|---|
+| `id` | UUID identifier | - |
+| `sales_session_id` | FK to `sales_sessions.id` | - |
+| `hold_id` | FK to `holds.id`, unique (a hold produces at most one order); nullable | - |
 | `customer_id` | Customer identifier | - |
-| `total_amount` | Total order amount | - |
+| `customer_email` | Customer contact email given at order creation (max 254 chars); nullable | - |
+| `customer_name` | Customer contact name given at order creation (max 200 chars); nullable | - |
+| `total_amount` | Total order amount, non-negative decimal string | - |
 | `currency` | ISO 4217 currency code (`EUR`, `USD`, `JPY`, `GBP`) | - |
 | `status` | Order status | `PENDING_PAYMENT`<br>`PAID`<br>`PAYMENT_FAILED`<br>`EXPIRED`<br>`CANCELLED` |
 | `expires_at` | Expiration of the time allowed for payment | - |
 | `created_at` | Creation | - |
 | `updated_at` | Last modification | - |
 
-`expires_at` is the single timer of the purchase flow: it is computed by Sales at checkout (current time plus the configured duration) and stored, so that orders already created keep their original deadline if the duration changes.
+`expires_at` is copied from the hold being converted, so the payment deadline is the same timer that started when the seats were held. Indexes: `customer_id`, `sales_session_id`, `status` and a partial index on `expires_at` `WHERE status = 'PENDING_PAYMENT'`.
 
 Payment processing is managed by the Payments service. Sales only keeps the reference to the external payment in `order_payments`.
 
-### 2.4 `order_payments`
+### 2.6 `order_payments`
 
 Tracks the payments of the external Payments service associated with an order. An order can have more than one payment (for example a failed attempt followed by a retry before the order expires).
 
@@ -258,7 +363,7 @@ Tracks the payments of the external Payments service associated with an order. A
 
 The unique constraint on `payments_payment_id` prevents the same external payment from being linked more than once. When the link is created from a message or webhook, the insertion must be idempotent.
 
-### 2.5 `order_items`
+### 2.7 `order_items`
 
 Contains one row for each seat associated with the order.
 
@@ -271,9 +376,25 @@ Contains one row for each seat associated with the order.
 | `sales_unit_price` | Unit price captured by Sales at the time of the order |
 | `sales_currency` | ISO 4217 currency code (`EUR`, `USD`, `JPY`, `GBP`) captured by Sales at the time of the order |
 
-Price, currency and seat label are a historical snapshot and do not change if the Catalog data is updated later. At checkout, Sales copies `session_seats.catalog_seat_label`, `catalog_price` and `catalog_currency` into `order_items.sales_seat_label`, `sales_unit_price` and `sales_currency`. The same seat can appear in several orders over time (for example after an order expired), but exclusivity at any given moment is guaranteed by `session_seats.status`.
+Price, currency and seat label are a historical snapshot and do not change if the Catalog data is updated later. When the order is created, Sales copies the seat label, price and currency into `order_items.sales_seat_label`, `sales_unit_price` and `sales_currency`. The same seat can appear in several orders over time (for example after an order expired), but exclusivity at any given moment is guaranteed by `session_seats.status`.
 
-### 2.6 `incoming_messages`
+### 2.8 `order_idempotency_keys`
+
+Makes order creation idempotent: a client retrying the same request with the same idempotency key gets back the original response instead of creating a second order.
+
+| Column | Meaning |
+|---|---|
+| `customer_id` | Customer that sent the request; part of the PK |
+| `idempotency_key` | Key chosen by the client (8 to 64 chars); part of the PK |
+| `request_hash` | SHA-256 hex of the request body, used to reject reuse of a key with a different request |
+| `order_id` | FK to `orders.id` |
+| `response_body` | Response returned the first time, JSONB |
+| `created_at` | Creation |
+| `expires_at` | End of validity, must be after `created_at` |
+
+The primary key is (`customer_id`, `idempotency_key`). Expired keys are deleted periodically by a scheduled job (indexed by `expires_at`).
+
+### 2.9 `incoming_messages`
 
 Records the messages received from the other microservices and already processed by Sales. It guarantees idempotency: if the same message is delivered more than once, Sales recognizes the already-recorded external ID and does not repeat the processing.
 
@@ -289,7 +410,7 @@ The unique constraint on `external_message_id` (`uq_incoming_messages_external_m
 
 The transaction is opened by the event handler, so that the inbox insertion, the update of the business data and any insertion into `outgoing_messages` are committed or rolled back together. If processing fails, the inbox row is rolled back as well, the exception propagates to the listener and the broker can redeliver the message.
 
-### 2.7 `outgoing_messages`
+### 2.10 `outgoing_messages`
 
 Records the messages generated by Sales that must be published to the message broker. It implements the Outbox side of the pattern.
 
@@ -301,19 +422,24 @@ Records the messages generated by Sales that must be published to the message br
 | `created_at` | Creation time |
 | `published_at` | Time of confirmed publication; nullable |
 
+The partial index `idx_outgoing_messages_unpublished` on `created_at` `WHERE published_at IS NULL` lets the publisher find pending messages efficiently.
+
 ## 3. Purchase flow and expirations
 
 1. **Seat selection.** The customer selects the seats on the map. The selection is only an intention: nothing is stored and no seat is locked. The map is kept up to date in real time through the seat events published by Sales.
 
-2. **Checkout.** In a single transaction Sales:
+2. **Hold.** In a single transaction Sales:
    * locks the requested `session_seats` rows (always in the same order, to avoid deadlocks);
    * moves them from `FREE` to `HELD` only if all of them are `FREE`; otherwise the whole operation is rolled back and the customer is told which seats are no longer available;
-   * creates the `orders` row (`PENDING_PAYMENT`, with `expires_at`) and the `order_items` rows with the price, currency and seat label snapshot;
-   * inserts the corresponding messages into `outgoing_messages`.
+   * creates the `holds` row (`ACTIVE`, expiring after 10 minutes) and the `hold_items` rows with the unit price.
 
-3. **Payment.** When the Payments service confirms the payment, Sales first records the message in `incoming_messages` (duplicates are ignored). Then, in the same transaction, the order becomes `PAID`, the seats become `SOLD`, the payment is linked in `order_payments` and a message is emitted.
+   The customer can delete the hold before expiration (`RELEASED`), which sets the seats back to `FREE`.
 
-4. **Expiration.** A backend process looks for orders in `PENDING_PAYMENT` with `expires_at` in the past, moves them to `EXPIRED`, sets their seats back to `FREE` and emits the messages that update the map. The same release of the seats applies to orders that become `CANCELLED` or `PAYMENT_FAILED`.
+3. **Order creation.** The customer converts the hold, sending an idempotency key. In a single transaction Sales checks `order_idempotency_keys` (a repeated request returns the stored response), locks the hold and its seats, creates the `orders` row (`PENDING_PAYMENT`, same `expires_at` as the hold) and the `order_items` rows with the price, currency and seat label snapshot, marks the hold `CONVERTED` and stores the idempotency key.
+
+4. **Payment.** When the Payments service confirms the payment, Sales first records the message in `incoming_messages` (duplicates are ignored). Then, in the same transaction, the order becomes `PAID`, the seats become `SOLD`, the payment is linked in `order_payments` and a message is emitted.
+
+5. **Expiration.** A backend process looks for `ACTIVE` holds with `expires_at` in the past, moves them to `EXPIRED` and sets their seats back to `FREE`. The expiration of orders in `PENDING_PAYMENT` past `expires_at` (to `EXPIRED`, releasing the seats) is not implemented yet. The same release of the seats applies to orders that become `CANCELLED` or `PAYMENT_FAILED`.
 
 ## 4. Correlation ID
 

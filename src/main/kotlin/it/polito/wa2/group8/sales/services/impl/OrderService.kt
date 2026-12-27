@@ -4,6 +4,7 @@ import it.polito.wa2.group8.sales.correlation.CorrelationId
 import it.polito.wa2.group8.sales.db.entities.OrderItemsEntity
 import it.polito.wa2.group8.sales.db.entities.OrderPaymentsEntity
 import it.polito.wa2.group8.sales.db.entities.OrdersEntity
+import it.polito.wa2.group8.sales.domain.OrderDetails
 import it.polito.wa2.group8.sales.domain.OrderStatus
 import it.polito.wa2.group8.sales.domain.SeatStatus
 import it.polito.wa2.group8.sales.domain.messages.outgoing.IssueTicketData
@@ -14,6 +15,7 @@ import it.polito.wa2.group8.sales.domain.types.Email
 import it.polito.wa2.group8.sales.domain.types.EntityId
 import it.polito.wa2.group8.sales.exceptions.OrderDataAnomalyException
 import it.polito.wa2.group8.sales.exceptions.OrderNotFoundException
+import it.polito.wa2.group8.sales.mapper.toDetails
 import it.polito.wa2.group8.sales.messaging.constant.MessageTypes
 import it.polito.wa2.group8.sales.messaging.domain.PaymentSucceeded
 import it.polito.wa2.group8.sales.repositories.OrderItemsRepoI
@@ -40,6 +42,14 @@ class OrderService(
 ) : OrderServiceI {
 
     private val logger = LoggerFactory.getLogger(OrderService::class.java)
+
+    @Transactional(readOnly = true)
+    override fun getOrder(orderId: UUID, customerId: UUID): OrderDetails {
+        val order = ordersRepo.findByIdAndCustomerId(orderId, customerId)
+            ?: throw OrderNotFoundException(orderId)
+
+        return order.toDetails(orderItemsRepo.findAllWithSeatByOrderId(orderId))
+    }
 
     @Transactional(rollbackFor = [Exception::class])
     override fun holdPaymentSucceeded(paymentSucceeded: PaymentSucceeded) {

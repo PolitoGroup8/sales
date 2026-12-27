@@ -3,6 +3,7 @@ package it.polito.wa2.group8.sales.services.impl
 import it.polito.wa2.group8.sales.db.entities.*
 import it.polito.wa2.group8.sales.domain.*
 import it.polito.wa2.group8.sales.exceptions.*
+import it.polito.wa2.group8.sales.mapper.toOrderLine
 import it.polito.wa2.group8.sales.repositories.*
 import it.polito.wa2.group8.sales.services.OrderCreationServiceI
 import org.springframework.stereotype.Service
@@ -228,28 +229,13 @@ class OrderCreationService(
 
         val session = order.salesSession
 
-        val lines = items.map { item ->
-
-            OrderCreationLine(
-                orderLineId = requireNotNull(item.id),
-                seatId = item.seat.catalogSeatId,
-                label = item.salesSeatLabel,
-                sectorId = item.seat.catalogSectorId,
-                sector = item.seat.catalogSectorName,
-                price = OrderPrice(
-                    amount = item.salesUnitPrice,
-                    currency = item.salesCurrency
-                )
-            )
-        }
-
         return OrderCreationResult(
             orderId = requireNotNull(order.id),
             eventId = session.catalogEventId,
             sessionId = session.catalogSessionId,
             status = OrderStatus.PENDING_PAYMENT,
             customerContact = contact,
-            lines = lines,
+            lines = items.map { it.toOrderLine() },
             total = OrderPrice(
                 amount = order.totalAmount,
                 currency = order.currency

@@ -38,7 +38,8 @@ class SalesExceptionHandler {
 
     @ExceptionHandler(
         SessionNotFoundException::class,
-        HoldNotFoundException::class
+        HoldNotFoundException::class,
+        OrderNotFoundException::class
     )
     fun notFound() =
         problem(HttpStatus.NOT_FOUND, "not-found")

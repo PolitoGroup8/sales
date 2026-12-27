@@ -37,6 +37,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.verifyNoMoreInteractions
 import java.time.OffsetDateTime
 import java.util.Optional
 
@@ -54,6 +55,33 @@ class OrderServiceTest {
         orderPaymentsRepo,
         outgoingMessagesService,
     )
+
+    @Test
+    fun `reading an order only loads the owned order and its items`() {
+        val order = order(status = OrderStatus.PAID.name)
+        val item = orderItem(order)
+        `when`(ordersRepo.findByIdAndCustomerId(ORDER_ID, CUSTOMER_ID)).thenReturn(order)
+        `when`(orderItemsRepo.findAllWithSeatByOrderId(ORDER_ID)).thenReturn(listOf(item))
+
+        val result = service.getOrder(ORDER_ID, CUSTOMER_ID)
+
+        assertEquals(OrderStatus.PAID, result.status)
+        assertEquals(item.id, result.lines.single().orderLineId)
+        verify(ordersRepo).findByIdAndCustomerId(ORDER_ID, CUSTOMER_ID)
+        verify(orderItemsRepo).findAllWithSeatByOrderId(ORDER_ID)
+        verifyNoMoreInteractions(ordersRepo, orderItemsRepo)
+        verifyNoInteractions(sessionSeatsRepo, orderPaymentsRepo, outgoingMessagesService)
+    }
+
+    @Test
+    fun `missing or foreign order stops before accessing items`() {
+        assertThrows(OrderNotFoundException::class.java) {
+            service.getOrder(ORDER_ID, CUSTOMER_ID)
+        }
+        verify(ordersRepo).findByIdAndCustomerId(ORDER_ID, CUSTOMER_ID)
+        verifyNoMoreInteractions(ordersRepo)
+        verifyNoInteractions(orderItemsRepo, sessionSeatsRepo, orderPaymentsRepo, outgoingMessagesService)
+    }
 
     @Test
     fun `valid payment confirms order, seats and payment, and writes to outbox`() {
