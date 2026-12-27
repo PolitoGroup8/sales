@@ -1,13 +1,12 @@
 package it.polito.wa2.group8.sales
 
+import it.polito.wa2.group8.sales.security.TestTokens
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.containers.RabbitMQContainer
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
 
 /**
  * Base class for all integration tests.
@@ -20,21 +19,23 @@ import org.testcontainers.junit.jupiter.Testcontainers
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("integration-test")
-@Testcontainers
 abstract class IntegrationTestBase {
 
     companion object {
 
-        @Container
         @JvmStatic
         val postgres: PostgreSQLContainer<*> = PostgreSQLContainer("postgres:16-alpine")
             .withDatabaseName("sales_test")
             .withUsername("test")
             .withPassword("test")
 
-        @Container
         @JvmStatic
         val rabbit: RabbitMQContainer = RabbitMQContainer("rabbitmq:3-management-alpine")
+
+        init {
+            postgres.start()
+            rabbit.start()
+        }
 
         @DynamicPropertySource
         @JvmStatic
@@ -48,6 +49,9 @@ abstract class IntegrationTestBase {
             registry.add("spring.rabbitmq.port") { rabbit.amqpPort }
             registry.add("spring.rabbitmq.username", rabbit::getAdminUsername)
             registry.add("spring.rabbitmq.password", rabbit::getAdminPassword)
+            // Keycloak
+            registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri") { TestTokens.ISSUER }
+            registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri") { TestTokens.jwkSetUri }
         }
     }
 }

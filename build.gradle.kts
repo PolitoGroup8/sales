@@ -23,7 +23,6 @@ repositories {
 sourceSets {
     create("integrationTest") {
         kotlin.srcDir("src/integrationTest/kotlin")
-        resources.srcDir("src/integrationTest/resources")
         compileClasspath += sourceSets["main"].output + sourceSets["test"].output
         runtimeClasspath += sourceSets["main"].output + sourceSets["test"].output
     }
@@ -48,6 +47,10 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
 
+    // tokens of Keycloak
+    implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
+    implementation("org.springframework.boot:spring-boot-starter-security-oauth2-client")
+
     // jackson
     implementation("tools.jackson.module:jackson-module-kotlin")
 
@@ -71,10 +74,10 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     // ── Integration test (Testcontainers) ────────────────────────────────────
-    integrationTestImplementation("org.testcontainers:testcontainers:1.21.0")
-    integrationTestImplementation("org.testcontainers:junit-jupiter:1.21.0")
-    integrationTestImplementation("org.testcontainers:postgresql:1.21.0")
-    integrationTestImplementation("org.testcontainers:rabbitmq:1.21.0")
+    integrationTestImplementation("org.testcontainers:testcontainers:1.21.4")
+    integrationTestImplementation("org.testcontainers:junit-jupiter:1.21.4")
+    integrationTestImplementation("org.testcontainers:postgresql:1.21.4")
+    integrationTestImplementation("org.testcontainers:rabbitmq:1.21.4")
     integrationTestImplementation("org.springframework.amqp:spring-rabbit-test")
 }
 

@@ -11,4 +11,7 @@ interface OrderPaymentsRepoI : JpaRepository<OrderPaymentsEntity, UUID> {
      * Used for idempotency check: if paymentId exists, the event was already processed.
      */
     fun existsByPaymentsPaymentId(paymentId: UUID): Boolean
+
+    /** The payments of the order, plus the given payment even if it belongs to another order. */
+    fun findByOrderIdOrPaymentsPaymentId(orderId: UUID, paymentId: UUID): List<OrderPaymentsEntity>
 }

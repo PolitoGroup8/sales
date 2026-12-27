@@ -11,5 +11,5 @@ data class IMPaymentSucceeded(
     override val externalMessageId: EntityId,
     override val messageType: MessageTypes,
     override val processedAt: OffsetDateTime,
-    val payload: PaymentSucceeded,
+    override val payload: PaymentSucceeded,
 ) : IncomingMessageI

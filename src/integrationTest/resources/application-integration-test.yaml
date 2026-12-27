@@ -4,10 +4,35 @@ spring:
     enabled: true
   jpa:
     show-sql: false
+  security:
+    oauth2:
+      client:
+        registration:
+          sales-service:
+            client-secret: test-secret
+        provider:
+          keycloak:
+            token-uri: http://localhost:1 # nobody listens here
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false
 
 app:
   outbox:
     poll-delay-ms: 999999
+
+  holds:
+    expiration-cron: "-"
+
+  orders:
+    expiration-cron: "-"
+
+  payments:
+    base-url: http://localhost:1 # nobody listens here
+
+  idempotency:
+    cleanup-cron: "-"
 
 logging:
   level:

@@ -1,5 +1,8 @@
 package it.polito.wa2.group8.sales.messaging.mapper
 
+import it.polito.wa2.group8.sales.messaging.domain.PaymentFailed
+import it.polito.wa2.group8.sales.messaging.domain.PaymentFailedEvent
+import it.polito.wa2.group8.sales.messaging.dto.PaymentFailedEventDTO
 import it.polito.wa2.group8.sales.domain.Currency
 import it.polito.wa2.group8.sales.domain.types.Amount
 import it.polito.wa2.group8.sales.domain.types.EntityId
@@ -31,3 +34,15 @@ fun PaymentSucceededEventDTO.toDomain(): PaymentSucceededEvent {
         type = MessageTypes.from(this.type)
     )
 }
+
+fun PaymentFailedEventDTO.toDomain() = PaymentFailedEvent(
+    eventId = EntityId.fromString(eventId),
+    occurredAt = Instant.parse(occurredAt),
+    message = message,
+    type = MessageTypes.from(type),
+    payload = PaymentFailed(
+        orderId = EntityId.fromString(payload.orderId),
+        paymentId = EntityId.fromString(payload.paymentId),
+        reason = payload.reason
+    )
+)

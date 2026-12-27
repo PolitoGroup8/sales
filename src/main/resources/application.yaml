@@ -9,6 +9,20 @@ spring:
   flyway:
     enabled: true
 
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Without this line a token issued for another application would be accepted.
+          audiences: ticketing-api
+      # The identity of Sales itself, to call Payments: not the token of the customer.
+      client:
+        registration:
+          sales-service:
+            provider: keycloak
+            client-id: sales-service
+            authorization-grant-type: client_credentials
+
   rabbitmq:
     publisher-confirm-type: correlated
     publisher-returns: true
@@ -20,3 +34,22 @@ spring:
           initial-interval: 2s
           multiplier: 2.0
           max-retries: 3
+
+logging:
+  pattern:
+    # Every log line shows the correlation id of the request or event being handled
+    # (package correlation); empty brackets when there is none.
+    correlation: "[%X{correlationId:-}] "
+
+app:
+  holds:
+    expiration-cron: "*/5 * * * * *"
+
+  orders:
+    expiration-cron: "*/5 * * * * *"
+
+  payments:
+    base-url: ${PAYMENTS_BASE_URL:http://localhost:8083}
+
+  idempotency:
+    cleanup-cron: "0 * * * * *"

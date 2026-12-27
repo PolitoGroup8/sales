@@ -14,4 +14,7 @@ interface OrderItemsRepoI : JpaRepository<OrderItemsEntity, UUID> {
      */
     @Query("SELECT i FROM OrderItemsEntity i JOIN FETCH i.seat WHERE i.order.id = :orderId")
     fun findAllWithSeatByOrderId(@Param("orderId") orderId: UUID): List<OrderItemsEntity>
+
+    @Query("SELECT i FROM OrderItemsEntity i JOIN FETCH i.seat WHERE i.order.id IN :orderIds ORDER BY i.id")
+    fun findAllWithSeatByOrderIds(@Param("orderIds") orderIds: List<UUID>): List<OrderItemsEntity>
 }

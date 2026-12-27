@@ -8,7 +8,8 @@ import java.time.OffsetDateTime
 data class PendingOutgoingMessage(
     val id: EntityId,
     val messageType: MessageTypes,
-    val payloadJson: String
+    val payloadJson: String,
+    val correlationId: String? = null
 )
 
 interface OutgoingMessagesServiceI {
