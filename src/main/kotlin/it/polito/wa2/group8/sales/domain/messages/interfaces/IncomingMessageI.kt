@@ -10,5 +10,6 @@ interface IncomingMessageI {
     val externalMessageId: EntityId
     val messageType: MessageTypes
     val processedAt: OffsetDateTime
+    val payload: Any
 }
 

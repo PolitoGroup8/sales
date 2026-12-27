@@ -15,6 +15,9 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(
         value = PaymentSucceededEventDTO::class, name = "PAYMENT_SUCCESS"
     ),
+    JsonSubTypes.Type(
+        value = PaymentFailedEventDTO::class, name = "PAYMENT_FAILED"
+    ),
 )
 @JsonIgnoreProperties(ignoreUnknown = true)
 interface RabbitEventDTO {

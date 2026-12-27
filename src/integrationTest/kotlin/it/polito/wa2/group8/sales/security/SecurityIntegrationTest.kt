@@ -54,11 +54,17 @@ class SecurityIntegrationTest : HoldIntegrationTestBase() {
 
         val body = when {
             method != "POST" -> HttpRequest.BodyPublishers.noBody()
+            target == "/api/v1/orders" -> HttpRequest.BodyPublishers.ofString(
+                """{"holdId":"${createHold()}","customerContact":{"email":"customer@example.test"}}"""
+            )
             else -> HttpRequest.BodyPublishers.ofString("""{"seatIds":["$catalogSeatId"]}""")
         }
         val request = HttpRequest.newBuilder(URI("http://localhost:$port$target"))
             .method(method, body)
             .header("Content-Type", "application/json")
+        if (method == "POST" && target == "/api/v1/orders") {
+            request.header("Idempotency-Key", UUID.randomUUID().toString())
+        }
         if (token != null) request.header("Authorization", "Bearer $token")
         return HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString())
     }
@@ -96,10 +102,25 @@ class SecurityIntegrationTest : HoldIntegrationTestBase() {
         "DELETE, /api/v1/holds/{hold},                          ORGANIZER,  403",
         "DELETE, /api/v1/holds/{hold},                          GATE_STAFF, 403",
 
+        "POST,   /api/v1/orders,                                ,           401",
+        "POST,   /api/v1/orders,                                CUSTOMER,   201",
+        "POST,   /api/v1/orders,                                ORGANIZER,  403",
+        "POST,   /api/v1/orders,                                GATE_STAFF, 403",
+
+        "GET,    /api/v1/orders,                                ,           401",
+        "GET,    /api/v1/orders,                                CUSTOMER,   200",
+        "GET,    /api/v1/orders,                                ORGANIZER,  403",
+        "GET,    /api/v1/orders,                                GATE_STAFF, 403",
+
         "GET,    /api/v1/orders/{order},                        ,           401",
         "GET,    /api/v1/orders/{order},                        CUSTOMER,   200",
         "GET,    /api/v1/orders/{order},                        ORGANIZER,  403",
         "GET,    /api/v1/orders/{order},                        GATE_STAFF, 403",
+
+        "POST,   /api/v1/orders/{order}/payments,               ,           401",
+        "POST,   /api/v1/orders/{order}/payments,               CUSTOMER,   202",
+        "POST,   /api/v1/orders/{order}/payments,               ORGANIZER,  403",
+        "POST,   /api/v1/orders/{order}/payments,               GATE_STAFF, 403",
     )
     fun `each role gets the answer of the matrix`(method: String, path: String, role: String?, expected: Int) {
         val response = call(method, path, role?.let { TestTokens.token(it, customerId) })
@@ -112,21 +133,6 @@ class SecurityIntegrationTest : HoldIntegrationTestBase() {
             403 -> assertProblem(403, "forbidden", response)
             else -> assertEquals(expected, response.statusCode(), response.body())
         }
-    }
-
-    // The controllers do not exist yet: the right role goes through and finds nothing. When they
-    // are written, these rows move to the matrix above.
-    @ParameterizedTest(name = "{0} {1}")
-    @CsvSource(
-        "POST, /api/v1/orders",
-        "GET,  /api/v1/orders",
-        "POST, /api/v1/orders/66666666-6666-6666-6666-666666666661/payments",
-    )
-    fun `orders are only for customers`(method: String, path: String) {
-        assertProblem(401, "unauthenticated", call(method, path, null))
-        assertProblem(403, "forbidden", call(method, path, TestTokens.token("ORGANIZER")))
-        assertProblem(403, "forbidden", call(method, path, TestTokens.token("GATE_STAFF")))
-        assertEquals(404, call(method, path, TestTokens.token("CUSTOMER")).statusCode())
     }
 
     @ParameterizedTest

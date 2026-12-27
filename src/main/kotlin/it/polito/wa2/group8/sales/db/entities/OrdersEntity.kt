@@ -72,4 +72,8 @@ class OrdersEntity(
         updatable = false
     )
     var customerName: String? = null,
+
+    /** When the customer first asked to pay. While it is null, the order expires at [expiresAt]. */
+    @Column(name = "payment_requested_at")
+    var paymentRequestedAt: OffsetDateTime? = null,
 ): BaseEntity()

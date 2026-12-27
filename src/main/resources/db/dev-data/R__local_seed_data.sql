@@ -143,7 +143,8 @@ INSERT INTO orders (
     total_amount,
     currency,
     status,
-    expires_at
+    expires_at,
+    payment_requested_at
 )
 VALUES
     -- PAID order (seat A3 SOLD)
@@ -154,9 +155,10 @@ VALUES
         '75.00',
         'EUR',
         'PAID',
-        CURRENT_TIMESTAMP - INTERVAL '5 minutes'
+        CURRENT_TIMESTAMP - INTERVAL '5 minutes',
+        CURRENT_TIMESTAMP - INTERVAL '10 minutes'
     ),
-    -- PENDING_PAYMENT order (seat A2 HELD)
+    -- PENDING_PAYMENT order (seat A2 HELD), payment already requested: it does not expire
     (
         '66666666-6666-6666-6666-666666666662',
         '11111111-1111-1111-1111-111111111111',
@@ -164,7 +166,8 @@ VALUES
         '50.00',
         'EUR',
         'PENDING_PAYMENT',
-        CURRENT_TIMESTAMP + INTERVAL '10 minutes'
+        CURRENT_TIMESTAMP + INTERVAL '10 minutes',
+        CURRENT_TIMESTAMP
     )
     ON CONFLICT DO NOTHING;
 

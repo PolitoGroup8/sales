@@ -100,6 +100,7 @@ object TestFixtures {
         expiresAt = OffsetDateTime.parse("2026-11-20T20:45:00Z"),
         customerEmail = customerEmail,
         customerName = customerName,
+        paymentRequestedAt = OffsetDateTime.parse("2026-11-20T20:29:00Z"),
     ).apply { id = ORDER_ID }
 
     fun seat(

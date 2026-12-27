@@ -39,7 +39,6 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.verifyNoMoreInteractions
 import java.time.OffsetDateTime
-import java.util.Optional
 
 class OrderServiceTest {
 
@@ -135,13 +134,13 @@ class OrderServiceTest {
 
     @Test
     fun `missing order throws OrderNotFoundException without writing`() {
-        `when`(ordersRepo.findById(ORDER_ID)).thenReturn(Optional.empty())
+        `when`(ordersRepo.findByIdForUpdate(ORDER_ID)).thenReturn(null)
 
         assertThrows(OrderNotFoundException::class.java) {
             service.holdPaymentSucceeded(paymentSucceeded())
         }
 
-        verify(ordersRepo).findById(ORDER_ID)
+        verify(ordersRepo).findByIdForUpdate(ORDER_ID)
         verify(ordersRepo, never()).save(any<OrdersEntity>())
         verifyNoInteractions(orderItemsRepo, sessionSeatsRepo, orderPaymentsRepo, outgoingMessagesService)
     }
@@ -150,7 +149,7 @@ class OrderServiceTest {
     @ValueSource(strings = ["PAID", "CANCELLED", "EXPIRED", "PAYMENT_FAILED"])
     fun `non-payable statuses are idempotent and produce no outbox`(status: String) {
         val order = order(status = status)
-        `when`(ordersRepo.findById(ORDER_ID)).thenReturn(Optional.of(order))
+        `when`(ordersRepo.findByIdForUpdate(ORDER_ID)).thenReturn(order)
 
         service.holdPaymentSucceeded(paymentSucceeded())
 
@@ -162,7 +161,7 @@ class OrderServiceTest {
     @Test
     fun `unknown status throws OrderDataAnomalyException`() {
         val order = order(status = "MYSTERY")
-        `when`(ordersRepo.findById(ORDER_ID)).thenReturn(Optional.of(order))
+        `when`(ordersRepo.findByIdForUpdate(ORDER_ID)).thenReturn(order)
 
         assertThrows(OrderDataAnomalyException::class.java) {
             service.holdPaymentSucceeded(paymentSucceeded())
@@ -174,7 +173,7 @@ class OrderServiceTest {
     @Test
     fun `PENDING_PAYMENT order with no items throws anomaly without writing`() {
         val order = order()
-        `when`(ordersRepo.findById(ORDER_ID)).thenReturn(Optional.of(order))
+        `when`(ordersRepo.findByIdForUpdate(ORDER_ID)).thenReturn(order)
         `when`(orderItemsRepo.findAllWithSeatByOrderId(ORDER_ID)).thenReturn(emptyList())
 
         assertThrows(OrderDataAnomalyException::class.java) {
@@ -191,7 +190,7 @@ class OrderServiceTest {
         val session = salesSession()
         val order = order(session)
         val seat = seat(session, SeatStatus.FREE.name)
-        `when`(ordersRepo.findById(ORDER_ID)).thenReturn(Optional.of(order))
+        `when`(ordersRepo.findByIdForUpdate(ORDER_ID)).thenReturn(order)
         `when`(orderItemsRepo.findAllWithSeatByOrderId(ORDER_ID)).thenReturn(listOf(orderItem(order, seat)))
 
         assertThrows(OrderDataAnomalyException::class.java) {
@@ -204,7 +203,7 @@ class OrderServiceTest {
     }
 
     private fun stubPendingOrder(order: OrdersEntity, items: List<OrderItemsEntity>) {
-        `when`(ordersRepo.findById(ORDER_ID)).thenReturn(Optional.of(order))
+        `when`(ordersRepo.findByIdForUpdate(ORDER_ID)).thenReturn(order)
         `when`(orderItemsRepo.findAllWithSeatByOrderId(ORDER_ID)).thenReturn(items)
     }
 }

@@ -1,5 +1,6 @@
 package it.polito.wa2.group8.sales.messaging.service.impl
 
+import it.polito.wa2.group8.sales.messaging.domain.PaymentFailedEvent
 import it.polito.wa2.group8.sales.messaging.domain.PaymentSucceededEvent
 import it.polito.wa2.group8.sales.messaging.mapper.toIncomingMessage
 import it.polito.wa2.group8.sales.messaging.service.PaymentsEventHandlerI
@@ -27,6 +28,15 @@ class PaymentsEventHandler(
         }
         else{
             logger.info("Duplicate payment event ignored. eventId={}", paymentSucceededEvent.eventId)
+        }
+    }
+
+    @Transactional(rollbackFor = [Exception::class])
+    override fun handlePaymentFailure(paymentFailedEvent: PaymentFailedEvent) {
+        if (incomingMessagesService.insertIfAbsent(paymentFailedEvent.toIncomingMessage())) {
+            orderService.failPayment(paymentFailedEvent.payload)
+        } else {
+            logger.info("Duplicate payment event ignored. eventId={}", paymentFailedEvent.eventId)
         }
     }
 }

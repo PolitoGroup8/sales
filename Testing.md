@@ -2,6 +2,8 @@
 
 Happy-path test using the seed data: order `...662` is `PENDING_PAYMENT`, seat A2 is `HELD`, and the total is 50.00 EUR.
 
+Sales accepts the payment only if the order asked for it (`payment_requested_at` is set, as in the seed data) and amount, currency and payment ID match. If your local database is older than migration V5, order `...662` expires on startup: use another order, or recreate the database.
+
 ## 1. PRE query (run before publishing)
 
 ```sql
@@ -114,3 +116,29 @@ Publish **the exact same message** again. Expected:
   }
 }
 ```
+
+Expected: the log shows `Order already paid` and the order does not change. The new event is still recorded in `incoming_messages`.
+
+## 6. Payment that does not match
+
+On an order still in `PENDING_PAYMENT`, publish the payload of step 2 with a new `eventId` and the amount `49.99`. Expected: the order stays `PENDING_PAYMENT`, the event is in `incoming_messages` and the log shows `Payment not applied, amount 49.99 instead of 50.00`.
+
+## 7. Definitive failure
+
+On an order still in `PENDING_PAYMENT` with the payment requested, publish as in step 2:
+
+```json
+{
+  "eventId": "88888888-9999-9999-9999-999999999999",
+  "occurredAt": "2026-11-20T20:45:00Z",
+  "type": "PAYMENT_FAILED",
+  "message": "Payment failed",
+  "payload": {
+    "orderId": "66666666-6666-6666-6666-666666666662",
+    "paymentId": "77777777-7777-7777-7777-777777777772",
+    "reason": "CANCELED_AFTER_DEADLINE"
+  }
+}
+```
+
+Expected: the order becomes `PAYMENT_FAILED` and its seat `FREE`. On an order already `PAID` nothing changes, except the event recorded in `incoming_messages`.

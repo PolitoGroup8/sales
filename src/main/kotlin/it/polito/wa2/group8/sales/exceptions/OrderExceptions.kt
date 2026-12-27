@@ -24,6 +24,11 @@ class OrderDataAnomalyException(
     reason: String
 ) : RuntimeException("Data anomaly for orderId=$orderId: $reason")
 
+/** Thrown when a payment is requested for an order that expired or already has a final outcome. */
+class OrderNotPayableException(
+    val orderId: UUID
+) : RuntimeException("Order not payable: $orderId")
+
 class HoldExpiredException(
     val holdId: UUID
 ) : RuntimeException(
@@ -46,8 +51,7 @@ class OrderCreationInProgressException :
         "Order creation already in progress"
     )
 
-class InvalidOrderRequestException(
-    reason: String
-) : RuntimeException(
-    "Invalid order request: $reason"
-)
+class InvalidOrderRequestException(val errors: Map<String, String>) :
+    RuntimeException("Invalid order fields: ${errors.keys.joinToString()}") {
+    constructor(field: String, message: String) : this(mapOf(field to message))
+}

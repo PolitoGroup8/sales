@@ -111,13 +111,9 @@ class OrderCreationService(
         request: OrderCreationRequest
     ) {
 
-        if (
-            idempotencyKey.isBlank() ||
-            idempotencyKey.length !in 8..64
-        ) {
-            throw InvalidOrderRequestException(
-                "Idempotency key must contain 8 to 64 characters"
-            )
+        val errors = mutableMapOf<String, String>()
+        if (idempotencyKey.isBlank() || idempotencyKey.length !in 8..64) {
+            errors["Idempotency-Key"] = "Idempotency key must contain 8 to 64 characters."
         }
 
         val contact = request.customerContact
@@ -127,19 +123,16 @@ class OrderCreationService(
             contact.email.length > 254 ||
             !contact.email.matches(Regex("""[^\s@]+@[^\s@]+"""))
         ) {
-            throw InvalidOrderRequestException(
-                "Invalid customer email"
-            )
+            errors["customerContact.email"] = "A valid email address is required."
         }
 
         if (
             contact.name != null &&
             (contact.name.isBlank() || contact.name.length > 200)
         ) {
-            throw InvalidOrderRequestException(
-                "Invalid customer name"
-            )
+            errors["customerContact.name"] = "Name must contain 1 to 200 characters."
         }
+        if (errors.isNotEmpty()) throw InvalidOrderRequestException(errors)
     }
 
     private fun validateHoldStatus(

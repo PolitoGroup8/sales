@@ -16,6 +16,12 @@ app:
   holds:
     expiration-cron: "-"
 
+  orders:
+    expiration-cron: "-"
+
+  payments:
+    base-url: http://localhost:1 # nobody listens here
+
   idempotency:
     cleanup-cron: "-"
 

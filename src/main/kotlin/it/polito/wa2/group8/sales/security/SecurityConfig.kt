@@ -41,7 +41,6 @@ class SecurityConfig(
                 authorize(HttpMethod.GET, "/api/v1/holds/*", hasRole("CUSTOMER"))
                 authorize(HttpMethod.DELETE, "/api/v1/holds/*", hasRole("CUSTOMER"))
 
-                // In the matrix, controllers still to be written.
                 authorize(HttpMethod.POST, "/api/v1/orders", hasRole("CUSTOMER"))
                 authorize(HttpMethod.GET, "/api/v1/orders", hasRole("CUSTOMER"))
                 authorize(HttpMethod.GET, "/api/v1/orders/*", hasRole("CUSTOMER"))

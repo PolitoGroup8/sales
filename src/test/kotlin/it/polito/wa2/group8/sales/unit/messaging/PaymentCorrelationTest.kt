@@ -22,7 +22,6 @@ import org.mockito.kotlin.whenever
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.module.kotlin.jacksonObjectMapper
-import java.util.Optional
 import java.util.UUID
 
 class PaymentCorrelationTest {
@@ -59,7 +58,7 @@ class PaymentCorrelationTest {
         val order = TestFixtures.order()
         val item = TestFixtures.orderItem(order, TestFixtures.seat(order.salesSession))
         whenever(inbox.insertIfAbsent(any())).thenReturn(true)
-        whenever(orders.findById(TestFixtures.ORDER_ID)).thenReturn(Optional.of(order))
+        whenever(orders.findByIdForUpdate(TestFixtures.ORDER_ID)).thenReturn(order)
         whenever(items.findAllWithSeatByOrderId(TestFixtures.ORDER_ID)).thenReturn(listOf(item))
 
         val service = OrderService(orders, mock(), items, mock(), OutgoingMessagesService(outbox, mapper))

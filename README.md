@@ -108,7 +108,50 @@ Every endpoint needs an access token of the `ticketing` realm of Keycloak, in th
 
 Sales uses no cookies, so it needs no CSRF protection. CORS is not enabled: browsers cannot call Sales from another origin.
 
-### 6. Reading an order after checkout
+### 6. Creating an order
+
+Use the customer's token and an active hold. Generate one key of 8 to 64
+characters for the purchase and keep it for retries. The request accepts
+`holdId` and `customerContact` with a required email and an optional name.
+Sales takes the customer ID from the token and the prices from the hold.
+
+```bash
+IDEMPOTENCY_KEY=$(uuidgen)
+curl -i -X POST "http://localhost:8080/api/v1/orders" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
+  -H "Content-Type: application/json" \
+  -d "{\"holdId\":\"$HOLD_ID\",\"customerContact\":{\"email\":\"anna@example.test\"}}"
+```
+
+The response is `201 Created` with `Location: /api/v1/orders/{orderId}` and the
+order in `PENDING_PAYMENT`. Payment starts separately. For 24 hours, repeating
+the same request with the same customer and key returns the original response,
+even if the order has since been paid. Use the Location URL for the latest state.
+
+| HTTP status | Cause |
+|---|---|
+| 400 | Missing or repeated key, invalid JSON, unexpected fields or wrong field types |
+| 404 | Unknown hold or another customer's hold |
+| 409 | Expired, released or converted hold, or creation in progress for this key |
+| 415 | Content type other than JSON |
+| 422 | Invalid field values or reuse of the key with a different request |
+
+### 7. Customer order history
+
+```bash
+curl -H "Authorization: Bearer $ACCESS_TOKEN" \
+  "http://localhost:8080/api/v1/orders?limit=20"
+```
+
+The response contains `items`, `limit` and `nextCursor`. Each item has the same
+fields as the individual order. Sales returns only the caller's orders, newest
+first, with the order ID breaking ties. The default limit is 20 and the allowed
+range is 1 to 100. Pass the previous `nextCursor` unchanged as the `cursor` query
+parameter until it is null. A malformed query returns 400. An out-of-range limit
+or a cursor that does not identify one of the customer's orders returns 422.
+
+### 8. Reading an order after checkout
 
 The browser returns to the frontend with the order ID. The frontend calls
 `GET /api/v1/orders/{orderId}` with the customer's Bearer access token. Sales
@@ -131,8 +174,34 @@ curl -H "Authorization: Bearer $ACCESS_TOKEN" \
 
 The API maps the stored status `PAYMENT_FAILED` to `FAILED` and preserves
 `CANCELLED` for existing orders. Legacy orders without an email have
-`customerContact: null`. Sales stores payment references only, so `payment`
-remains null even for a paid order. Use the top-level `status` for confirmation.
+`customerContact: null`. Sales stores payment references only, so in this response
+`payment` remains null even for a paid order. Use the top-level `status` for confirmation.
+
+### 9. Starting the payment
+
+```bash
+curl -i -X POST -H "Authorization: Bearer $ACCESS_TOKEN" \
+  "http://localhost:8080/api/v1/orders/$ORDER_ID/payments"
+```
+
+The request has no body: Sales sends its stored total to `POST /api/v1/payments` of
+Payments (`PAYMENTS_BASE_URL`, default `http://localhost:8083`). Repeating the request
+is safe and recovers the same payment, so it is also the way to retry after a 202.
+
+| HTTP status | Meaning |
+|---|---|
+| 200 | The order with `payment`: send the customer to `payment.paymentUrl`. |
+| 202 | Payments did not answer within 3 seconds or is still preparing the payment. Repeat after `Retry-After` seconds. |
+| 404 | Unknown order or another customer's order. |
+| 409 | `order-not-payable`: the order has a final status, or `paymentStartDeadline` passed before the first request. |
+
+Before calling Payments, Sales saves `payment_requested_at`. From then on **the order no
+longer expires by itself**: only the outcome sent by Payments can release its seats.
+
+Not available yet: Payments does not implement `POST /api/v1/payments`, so the answer is
+always 202. Sales sends no service token, because Keycloak has no client for it. Payments
+does not publish `PAYMENT_FAILED` yet, so an order whose payment was requested and never
+succeeds keeps its seats `HELD`.
 
 ## 1. Relational schema
 
@@ -209,6 +278,7 @@ erDiagram
       CHAR currency "EUR, USD, JPY, GBP"
       VARCHAR status "PENDING_PAYMENT, PAID, PAYMENT_FAILED, EXPIRED, CANCELLED"
       TIMESTAMPTZ expires_at
+      TIMESTAMPTZ payment_requested_at
       TIMESTAMPTZ created_at
       TIMESTAMPTZ updated_at
    }
@@ -342,11 +412,12 @@ Represents the commercial order. An order is created by **converting an `ACTIVE`
 | `total_amount` | Total order amount, non-negative decimal string | - |
 | `currency` | ISO 4217 currency code (`EUR`, `USD`, `JPY`, `GBP`) | - |
 | `status` | Order status | `PENDING_PAYMENT`<br>`PAID`<br>`PAYMENT_FAILED`<br>`EXPIRED`<br>`CANCELLED` |
-| `expires_at` | Expiration of the time allowed for payment | - |
+| `expires_at` | Deadline for the first payment request | - |
+| `payment_requested_at` | First payment request; null if the customer never asked to pay | - |
 | `created_at` | Creation | - |
 | `updated_at` | Last modification | - |
 
-`expires_at` is copied from the hold being converted, so the payment deadline is the same timer that started when the seats were held. Indexes: `customer_id`, `sales_session_id`, `status` and a partial index on `expires_at` `WHERE status = 'PENDING_PAYMENT'`.
+`expires_at` is copied from the hold being converted, so the deadline to start the payment is the same timer that started when the seats were held. The order history index covers `(customer_id, created_at DESC, id DESC)`. Other indexes cover `customer_id`, `sales_session_id`, `status` and `(expires_at, id)` for orders in `PENDING_PAYMENT` with no payment request.
 
 Payment processing is managed by the Payments service. Sales only keeps the reference to the external payment in `order_payments`.
 
@@ -437,16 +508,18 @@ The partial index `idx_outgoing_messages_unpublished` on `created_at` `WHERE pub
 
 3. **Order creation.** The customer converts the hold, sending an idempotency key. In a single transaction Sales checks `order_idempotency_keys` (a repeated request returns the stored response), locks the hold and its seats, creates the `orders` row (`PENDING_PAYMENT`, same `expires_at` as the hold) and the `order_items` rows with the price, currency and seat label snapshot, marks the hold `CONVERTED` and stores the idempotency key.
 
-4. **Payment.** When the Payments service confirms the payment, Sales first records the message in `incoming_messages` (duplicates are ignored). Then, in the same transaction, the order becomes `PAID`, the seats become `SOLD`, the payment is linked in `order_payments` and a message is emitted.
+4. **Payment.** When the Payments service confirms the payment, Sales first records the message in `incoming_messages` (duplicates are ignored). It checks that the order is `PENDING_PAYMENT`, that amount and currency match its total, and that the payment is the one registered in `order_payments`; if none is registered yet, `payment_requested_at` must be set. If a check fails, the order does not change: the event stays in `incoming_messages` and an error `Payment not applied` is logged. Otherwise, in the same transaction, the order becomes `PAID`, the seats become `SOLD`, the payment is linked in `order_payments` and a message is emitted.
 
-5. **Expiration.** A backend process looks for `ACTIVE` holds with `expires_at` in the past, moves them to `EXPIRED` and sets their seats back to `FREE`. The expiration of orders in `PENDING_PAYMENT` past `expires_at` (to `EXPIRED`, releasing the seats) is not implemented yet. The same release of the seats applies to orders that become `CANCELLED` or `PAYMENT_FAILED`.
+5. **Expiration.** A backend process looks for `ACTIVE` holds with `expires_at` in the past, moves them to `EXPIRED` and sets their seats back to `FREE`. Another one does the same for `PENDING_PAYMENT` orders past `expires_at`, but only if `payment_requested_at` is null: after a payment request, only the outcome from Payments decides.
+
+6. **Payment failure.** `PAYMENT_FAILED` means that the payment can no longer succeed: a declined card or a timeout must not produce it. After the same inbox and payment ID checks as the success, Sales moves the order to `PAYMENT_FAILED` and its seats back to `FREE` at once, in the same transaction, without waiting for `expires_at`. No event is published. A failure for an order that already has a final status is ignored. The cancellation of an order (`CANCELLED`) is not implemented yet.
 
 ## 4. Correlation ID
 
 The correlation ID is one value that follows a purchase through the logs of all the services. Tickets and Notifications use the same conventions.
 
 * **HTTP**: Sales reads the `X-Correlation-Id` header, or creates an ID, and returns it in the response.
-* **`PAYMENT_SUCCESS`**: Sales reads the `correlationId` field, next to `eventId`. If it is missing or not valid, Sales creates a new one and handles the payment anyway. Valid IDs have 1 to 100 characters among letters, digits, `.`, `_` and `-`.
+* **`PAYMENT_SUCCESS` and `PAYMENT_FAILED`**: Sales reads the `correlationId` field, next to `eventId`. If it is missing or not valid, Sales creates a new one and handles the payment anyway. Valid IDs have 1 to 100 characters among letters, digits, `.`, `_` and `-`.
 * **Logs**: every log line written meanwhile shows the ID in square brackets.
 * **`ORDER_PAID`**: carries the same value in `correlationId`. It is stored in `outgoing_messages` with the payload, so it does not change if the publication is retried.
 

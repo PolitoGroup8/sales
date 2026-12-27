@@ -3,6 +3,7 @@ package it.polito.wa2.group8.sales.messaging.consumer
 import it.polito.wa2.group8.sales.correlation.CorrelationId
 import it.polito.wa2.group8.sales.exceptions.OrderDataAnomalyException
 import it.polito.wa2.group8.sales.messaging.constant.RabbitQueues
+import it.polito.wa2.group8.sales.messaging.dto.PaymentFailedEventDTO
 import it.polito.wa2.group8.sales.messaging.dto.PaymentSucceededEventDTO
 import it.polito.wa2.group8.sales.messaging.dto.RabbitEventDTO
 import it.polito.wa2.group8.sales.messaging.dto.UnknownEventDTO
@@ -32,6 +33,10 @@ class PaymentsEventConsumer(
             when (rabbitEventDTO) {
                 is PaymentSucceededEventDTO ->
                     paymentsEventHandler.handlePaymentSuccess(
+                        rabbitEventDTO.toDomain()
+                    )
+                is PaymentFailedEventDTO ->
+                    paymentsEventHandler.handlePaymentFailure(
                         rabbitEventDTO.toDomain()
                     )
                 is UnknownEventDTO -> logger.warn(

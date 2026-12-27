@@ -59,12 +59,31 @@ class SalesExceptionHandler {
             "hold-already-converted"
         )
 
+    @ExceptionHandler(HoldExpiredException::class)
+    fun holdExpired() = problem(HttpStatus.CONFLICT, "hold-expired")
+
+    @ExceptionHandler(HoldReleasedException::class)
+    fun holdReleased() = problem(HttpStatus.CONFLICT, "hold-released")
+
+    @ExceptionHandler(OrderNotPayableException::class)
+    fun orderNotPayable() = problem(HttpStatus.CONFLICT, "order-not-payable")
+
+    @ExceptionHandler(OrderCreationInProgressException::class)
+    fun creationInProgress() = problem(HttpStatus.CONFLICT, "order-creation-in-progress")
+
+    @ExceptionHandler(IdempotencyKeyReuseException::class)
+    fun keyReuse() = problem(HttpStatus.UNPROCESSABLE_CONTENT, "idempotency-key-reuse")
+
+    @ExceptionHandler(InvalidOrderRequestException::class)
+    fun invalidOrder(ex: InvalidOrderRequestException) =
+        problem(HttpStatus.UNPROCESSABLE_CONTENT, "validation", ex.errors)
+
     @ExceptionHandler(InvalidSeatSelectionException::class)
     fun invalidSeats() =
         problem(
             HttpStatus.UNPROCESSABLE_CONTENT,
             "validation",
-            "Invalid seat selection."
+            mapOf("seatIds" to "Invalid seat selection.")
         )
 
     @ExceptionHandler(MaxSeatsExceededException::class)
@@ -72,7 +91,7 @@ class SalesExceptionHandler {
         problem(
             HttpStatus.UNPROCESSABLE_CONTENT,
             "max-seats-exceeded",
-            "The requested seat count exceeds this event limit."
+            mapOf("seatIds" to "The requested seat count exceeds this event limit.")
         )
 
     @ExceptionHandler(HttpMessageNotReadableException::class)
@@ -93,7 +112,7 @@ class SalesExceptionHandler {
 internal fun problem(
     status: HttpStatus,
     code: String,
-    seatError: String? = null
+    errors: Map<String, String> = emptyMap()
 ): ResponseEntity<ProblemDetail> {
 
     val body = ProblemDetail.forStatus(status).apply {
@@ -106,16 +125,10 @@ internal fun problem(
 
         setProperty("code", code)
 
-        if (seatError != null) {
-            setProperty(
-                "errors",
-                listOf(
-                    mapOf(
-                        "field" to "seatIds",
-                        "message" to seatError
-                    )
-                )
-            )
+        if (errors.isNotEmpty()) {
+            setProperty("errors", errors.map { (field, message) ->
+                mapOf("field" to field, "message" to message)
+            })
         }
     }
 

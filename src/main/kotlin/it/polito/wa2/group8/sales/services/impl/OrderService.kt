@@ -5,6 +5,7 @@ import it.polito.wa2.group8.sales.db.entities.OrderItemsEntity
 import it.polito.wa2.group8.sales.db.entities.OrderPaymentsEntity
 import it.polito.wa2.group8.sales.db.entities.OrdersEntity
 import it.polito.wa2.group8.sales.domain.OrderDetails
+import it.polito.wa2.group8.sales.domain.OrderPage
 import it.polito.wa2.group8.sales.domain.OrderStatus
 import it.polito.wa2.group8.sales.domain.SeatStatus
 import it.polito.wa2.group8.sales.domain.messages.outgoing.IssueTicketData
@@ -13,10 +14,12 @@ import it.polito.wa2.group8.sales.domain.messages.outgoing.IssueTicketLine
 import it.polito.wa2.group8.sales.domain.messages.outgoing.IssueTicketPayload
 import it.polito.wa2.group8.sales.domain.types.Email
 import it.polito.wa2.group8.sales.domain.types.EntityId
+import it.polito.wa2.group8.sales.exceptions.InvalidOrderRequestException
 import it.polito.wa2.group8.sales.exceptions.OrderDataAnomalyException
 import it.polito.wa2.group8.sales.exceptions.OrderNotFoundException
 import it.polito.wa2.group8.sales.mapper.toDetails
 import it.polito.wa2.group8.sales.messaging.constant.MessageTypes
+import it.polito.wa2.group8.sales.messaging.domain.PaymentFailed
 import it.polito.wa2.group8.sales.messaging.domain.PaymentSucceeded
 import it.polito.wa2.group8.sales.repositories.OrderItemsRepoI
 import it.polito.wa2.group8.sales.repositories.OrderPaymentsRepoI
@@ -26,6 +29,7 @@ import it.polito.wa2.group8.sales.services.OrderServiceI
 import it.polito.wa2.group8.sales.services.OutgoingMessagesServiceI
 
 import org.slf4j.LoggerFactory
+import org.springframework.data.domain.Limit
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
@@ -51,6 +55,33 @@ class OrderService(
         return order.toDetails(orderItemsRepo.findAllWithSeatByOrderId(orderId))
     }
 
+    @Transactional(readOnly = true)
+    override fun listOrders(customerId: UUID, limit: Int, cursor: UUID?): OrderPage {
+        if (limit !in 1..100) {
+            throw InvalidOrderRequestException("limit", "Limit must be between 1 and 100.")
+        }
+
+        val fetch = Limit.of(limit + 1)
+        val orders = if (cursor == null) {
+            ordersRepo.findByCustomerIdOrderByCreatedAtDescIdDesc(customerId, fetch)
+        } else {
+            val anchor = ordersRepo.findByIdAndCustomerId(cursor, customerId)
+                ?: throw InvalidOrderRequestException("cursor", "Invalid order cursor.")
+            ordersRepo.findOlderOrders(customerId, anchor.createdAt, cursor, fetch)
+        }
+        if (orders.isEmpty()) return OrderPage(emptyList(), null, limit)
+
+        // Page the orders before loading lines so a multi-seat order never spans pages.
+        val page = orders.take(limit)
+        val ids = page.map { requireNotNull(it.id) }
+        val lines = orderItemsRepo.findAllWithSeatByOrderIds(ids).groupBy { it.order.id }
+        return OrderPage(
+            items = page.map { it.toDetails(lines[it.id].orEmpty()) },
+            nextCursor = if (orders.size > limit) ids.last() else null,
+            limit = limit
+        )
+    }
+
     @Transactional(rollbackFor = [Exception::class])
     override fun holdPaymentSucceeded(paymentSucceeded: PaymentSucceeded) {
         val payloadOrderId = paymentSucceeded.orderId.value
@@ -62,9 +93,7 @@ class OrderService(
             payloadPaymentId
         )
 
-        val orderEntity = ordersRepo
-            .findById(payloadOrderId)
-            .orElse(null)
+        val orderEntity = ordersRepo.findByIdForUpdate(payloadOrderId)
 
         if (orderEntity == null) {
             logger.error(
@@ -85,10 +114,27 @@ class OrderService(
 
                     runChecks(orderEntityId, orderItemsWithSeats)
 
+                    val links = orderPaymentsRepo
+                        .findByOrderIdOrPaymentsPaymentId(orderEntityId, payloadPaymentId)
+
+                    val mismatch = findMismatch(orderEntity, paymentSucceeded, links)
+                    if (mismatch != null) {
+                        // No exception: it would roll back the inbox row, the only copy of the event
+                        // left for the investigation, and the queue has no dead-letter exchange.
+                        logger.error(
+                            "Payment not applied, {}: orderId={}, paymentId={}",
+                            mismatch,
+                            orderEntityId,
+                            payloadPaymentId
+                        )
+                        return
+                    }
+
                     confirmPayment(
                         orderEntity = orderEntity,
                         orderItemsWithSeats = orderItemsWithSeats ,
-                        paymentId = payloadPaymentId
+                        paymentId = payloadPaymentId,
+                        alreadyLinked = links.isNotEmpty()
                     )
 
                     logger.info(
@@ -142,6 +188,72 @@ class OrderService(
     }
 
 
+    @Transactional(rollbackFor = [Exception::class])
+    override fun failPayment(paymentFailed: PaymentFailed) {
+        val orderId = paymentFailed.orderId.value
+        val paymentId = paymentFailed.paymentId.value
+        // The same lock as the success and the expiration: only one of them decides the outcome.
+        val order = ordersRepo.findByIdForUpdate(orderId) ?: throw OrderNotFoundException(orderId, paymentId)
+
+        if (order.status != OrderStatus.PENDING_PAYMENT.name) {
+            logger.warn(
+                "Payment failure ignored, order is {}: orderId={}, paymentId={}", order.status, orderId, paymentId
+            )
+            return
+        }
+
+        val links = orderPaymentsRepo.findByOrderIdOrPaymentsPaymentId(orderId, paymentId)
+        if (!isRegisteredAttempt(order, paymentId, links)) {
+            // No exception, as for the success: the event must stay in the inbox.
+            logger.error(
+                "Payment failure not applied, payment attempt not registered for this order: orderId={}, paymentId={}",
+                orderId, paymentId
+            )
+            return
+        }
+
+        val items = orderItemsRepo.findAllWithSeatByOrderId(orderId)
+        runChecks(orderId, items)
+
+        order.status = OrderStatus.PAYMENT_FAILED.name
+        order.updatedAt = OffsetDateTime.now()
+        items.forEach { it.seat.status = SeatStatus.FREE.name }
+        if (links.isEmpty()) {
+            orderPaymentsRepo.save(OrderPaymentsEntity(order = order, paymentsPaymentId = paymentId))
+        }
+
+        logger.info(
+            "Payment failed, seats released: orderId={}, paymentId={}, reason={}, seats={}",
+            orderId, paymentId, paymentFailed.reason, items.size
+        )
+    }
+
+    private fun isRegisteredAttempt(order: OrdersEntity, paymentId: UUID, links: List<OrderPaymentsEntity>) =
+        if (links.isEmpty()) {
+            // The answer of Payments may be late or lost: the request alone is enough.
+            order.paymentRequestedAt != null
+        } else {
+            links.any { it.order.id == order.id && it.paymentsPaymentId == paymentId }
+        }
+
+    /** Why the payment cannot confirm this order, or null if amount, currency and attempt match. */
+    private fun findMismatch(
+        order: OrdersEntity,
+        payment: PaymentSucceeded,
+        links: List<OrderPaymentsEntity>
+    ): String? {
+        val paid = payment.amount
+        return when {
+            paid.currency.name != order.currency ->
+                "currency ${paid.currency} instead of ${order.currency}"
+            // compareTo ignores the scale: 50.0 is 50.00
+            paid.amount.value.toBigDecimal().compareTo(order.totalAmount.toBigDecimal()) != 0 ->
+                "amount ${paid.amount} instead of ${order.totalAmount}"
+            !isRegisteredAttempt(order, payment.paymentId.value, links) -> "payment attempt not registered for this order"
+            else -> null
+        }
+    }
+
     private fun runChecks(orderEntityId: UUID, items: List<OrderItemsEntity>) {
         if (items.isEmpty()) {
             throw OrderDataAnomalyException(
@@ -162,7 +274,8 @@ class OrderService(
     private fun confirmPayment(
         orderEntity: OrdersEntity,
         orderItemsWithSeats: List<OrderItemsEntity>,
-        paymentId: UUID
+        paymentId: UUID,
+        alreadyLinked: Boolean
     ) {
         val now = OffsetDateTime.now()
 
@@ -184,13 +297,16 @@ class OrderService(
         )
 
         //STEP 3: link payment id with sold order
-        orderPaymentsRepo.save(
-            OrderPaymentsEntity(
-                order = orderEntity,
-                paymentsPaymentId = paymentId,
-                createdAt = now,
+        // (already linked if the payment was started from the order endpoint)
+        if (!alreadyLinked) {
+            orderPaymentsRepo.save(
+                OrderPaymentsEntity(
+                    order = orderEntity,
+                    paymentsPaymentId = paymentId,
+                    createdAt = now,
+                )
             )
-        )
+        }
 
         //STEP 4: populate outbox table with domain event payload
         val issueTicketPayload = buildIssueTicketPayload(orderEntity, orderItemsWithSeats)
